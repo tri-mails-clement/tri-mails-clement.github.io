@@ -11,7 +11,7 @@
   const API = 'https://gmail.googleapis.com/gmail/v1/users/me';
   const SCOPE = 'https://www.googleapis.com/auth/gmail.modify';
   const AUTH_URL = 'https://accounts.google.com/o/oauth2/v2/auth';
-  const VERSION = 'v2.7';
+  const VERSION = 'v2.8';
   // Relais de notifications (Cloudflare Worker) : seule adresse autorisée en plus de Google.
   const RELAY = (() => { try { const u = new URL(String(CFG.relay || '')); return u.protocol === 'https:' && !u.username && !u.password && !u.port && /^[a-z0-9-]+\.[a-z0-9-]+\.workers\.dev$/.test(u.hostname) ? u.origin : ''; } catch (e) { return ''; } })();
 
@@ -414,7 +414,7 @@
   }
 
   // Fil de mails : une ligne par conversation (le mail le plus récent), métadonnées seulement.
-  function newFeed(labelIds, q, safeQ) { return { labelIds: labelIds.filter(Boolean), q: q || '', safeQ: safeQ || '', safe: null, rows: [], byThread: new Map(), token: '', done: false, loaded: false, loading: false, sel: new Set(), selecting: false, blocked: false }; }
+  function newFeed(labelIds, q, safeQ) { return { at: Date.now(), labelIds: labelIds.filter(Boolean), q: q || '', safeQ: safeQ || '', safe: null, rows: [], byThread: new Map(), token: '', done: false, loaded: false, loading: false, sel: new Set(), selecting: false, blocked: false }; }
   async function feedMore(f, n) {
     if (f.loading || f.blocked) return; f.loading = true;
     try {
@@ -434,6 +434,7 @@
       f.token = j.nextPageToken || ''; f.done = !f.token; f.loaded = true;
     } finally { f.loading = false; }
   }
+  const catOf = row => { const ls = (row && row.meta && row.meta.labels) || []; return CATS.find(c => !c.deletable && lid(c.label) && ls.includes(lid(c.label))) || null; };
   const safeIdsOf = (f, r) => f && f.safe ? r.msgIds.filter(id => f.safe.has(id)) : [];
   const visibleRows = f => f ? f.rows.filter(r => r.meta && !r.gone && !ui.hidden.has(r.threadId)) : [];
   function dropRows(f, threadIds) { if (!f) return; const s = new Set(threadIds); f.rows = f.rows.filter(r => !s.has(r.threadId)); for (const t of s) f.byThread.delete(t); for (const t of s) f.sel.delete(t); }
@@ -483,7 +484,7 @@
     if (force) { data.meta.clear(); data.lists = {}; }
     if (!data.labels || force) await loadLabels();
     await Promise.all([loadCounts(), loadTodos(), loadTrips(), loadPubs()]);
-    saveCache();
+    data.loadedAt = Date.now(); saveCache();
   }
   function catFeed(c, reset) {
     if (!reset && data.lists[c.key]) return data.lists[c.key];
@@ -621,7 +622,7 @@
     // « Traité » : retire le drapeau, marque comme lu et sort le mail de la boîte de réception.
     // Il reste rangé dans sa catégorie (libellé Gmail Tri/…), comme un « Déplacer vers » dans Gmail.
     const labels = (row.meta && row.meta.labels) || [];
-    let cat = CATS.find(c => !c.deletable && lid(c.label) && labels.includes(lid(c.label)));
+    let cat = catOf(row); void labels;
     if (!cat) { cat = await pickCategory('Ranger ce mail dans…'); if (!cat) return; }
     const legacy = lid('Tri/Infos');
     deferAction({
@@ -629,6 +630,7 @@
       commit: async () => {
         await threadModify([row.threadId], [lid(cat.label)], [lid(FLAG.todo), 'INBOX', 'UNREAD', legacy].filter(Boolean));
         dropRows(data.todos, [row.threadId]); delete data.lists[cat.key];
+        try { await loadCounts(); } catch (e) { /* compteurs mis à jour au prochain chargement */ }
       }
     });
   }
@@ -709,7 +711,8 @@
       : avatar(m);
     const body = h('button', { class: 'mbody', type: 'button', onclick: opt.selecting ? opt.onToggle : () => openReader(row, opt.ctx || {}) },
       h('span', { class: 'mtop' }, h('span', { class: 'mfrom', text: m.from }), h('span', { class: 'mwhen', text: (opt.locked ? '🔒 ' : '') + whenFmt(m.when) })),
-      h('span', { class: 'msubj', text: m.subject }));
+      h('span', { class: 'msubj', text: m.subject }),
+      opt.chip ? h('span', { class: 'catchip c-' + opt.chip.key, text: opt.chip.emo + ' ' + opt.chip.name }) : null);
     const fg = h('div', { class: 'srow-fg' + (m.unread ? ' unread' : '') }, lead, body);
     const wrap = h('div', { class: 'srow item' }, opt.swipe && !opt.selecting ? h('div', { class: 'srow-bg ' + opt.swipe.kind, 'aria-hidden': 'true', text: opt.swipe.label }) : null, fg);
     if (opt.swipe && !opt.selecting) attachSwipe(wrap, fg, opt.swipe.run);
@@ -776,7 +779,7 @@
     if (!data.todos) nodes.push(emptyCard('Chargement…'));
     else if (!todos.length) nodes.push(emptyCard('Rien à traiter 🎉'));
     else {
-      nodes.push(h('div', { class: 'card list' }, todos.map(r => mailRow(r, { swipe: { kind: 'ok', label: 'Traité ✓', run: () => actDone(r) }, ctx: { done: true } }))));
+      nodes.push(h('div', { class: 'card list' }, todos.map(r => { const c = catOf(r); return mailRow(r, { chip: c, swipe: { kind: 'ok', label: c ? 'Traité → ' + c.name : 'Traité ✓', run: () => actDone(r) }, ctx: { done: true } }); })));
       nodes.push(h('p', { class: 'hint', text: 'Glisse un mail vers la gauche quand c’est traité : il sort de la boîte de réception et reste rangé dans son libellé Gmail.' }));
     }
 
@@ -822,9 +825,17 @@
   function openCat(c) {
     if (pend) flushPending();
     view.cat = c.key; view.err = ''; render(); window.scrollTo(0, 0);
-    const f = catFeed(c, false);
+    let f = catFeed(c, false);
+    if (f.loaded && Date.now() - f.at > 120000) { f = catFeed(c, true); render(); }
     if (!f.loaded && lid(c.label)) guard(() => feedMore(f, 20));
   }
+  // Retour sur l'appli après un moment : on recharge (le tri automatique a pu ranger des mails entre-temps).
+  document.addEventListener('visibilitychange', () => {
+    if (document.hidden || !auth.token || view.busy || view.loading || ui.reader || !$('sheet').hidden) return;
+    if (Date.now() - (data.loadedAt || 0) < 120000) return;
+    if (view.tab === 'home' && !data.search) refresh();
+    else { data.loadedAt = Date.now(); guard(async () => { await loadCounts(); saveCache(); }); }
+  });
   function renderCat(c) {
     const f = data.lists[c.key];
     const nodes = [h('div', { class: 'cathero c-' + c.key },
@@ -916,7 +927,7 @@
     document.body.classList.add('noscroll'); R.hidden = false;
     const draw = (m, bodyNode, extra) => {
       const acts = [h('button', { class: 'btn primary', type: 'button', onclick: () => openGmail(row.threadId) }, icon('mail'), 'Ouvrir l’appli Gmail')];
-      if (ctx.done) acts.push(h('button', { class: 'btn', type: 'button', onclick: () => { closeReader(); actDone(row); } }, icon('check'), 'Traité'));
+      if (ctx.done) { const c = catOf(row); acts.push(h('button', { class: 'btn', type: 'button', onclick: () => { closeReader(); actDone(row); } }, icon('check'), c ? 'Traité → ' + c.name : 'Traité')); }
       if (ctx.cat && !ctx.locked) acts.push(h('button', { class: 'btn danger', type: 'button', onclick: () => { closeReader(); actTrash(ctx.cat, row); } }, icon('trash'), 'Corbeille'));
       const other = ctx.cat && CATS.find(x => x.key === (ctx.cat.key === 'pubs' ? 'promos' : ctx.cat.key === 'promos' ? 'pubs' : ''));
       if (other && lid(other.label)) acts.push(h('button', { class: 'btn', type: 'button', onclick: () => { closeReader(); actMove(ctx.cat, other, row); } }, '→ ' + other.name));

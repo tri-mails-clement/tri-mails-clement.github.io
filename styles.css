@@ -204,3 +204,4 @@ body.noscroll{overflow:hidden}
 .set .code{flex:1;min-height:44px;border-radius:12px;border:1px solid var(--line);background:var(--fill);color:var(--ink);font-size:15px;letter-spacing:.05em;text-align:center;font-family:ui-monospace,Menlo,monospace}
 .set .code::placeholder{text-transform:none;font-family:inherit;letter-spacing:0}
 .reader .lockinfo{flex-basis:100%;font-size:13px;color:var(--grey);margin-top:4px}
+.catchip{display:inline-block;margin-top:5px;padding:2px 9px;border-radius:999px;color:#fff;font-size:12px;font-weight:700}
