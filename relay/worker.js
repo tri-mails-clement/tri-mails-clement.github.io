@@ -16,13 +16,14 @@ const PUSH_HOSTS = [/^web\.push\.apple\.com$/, /^fcm\.googleapis\.com$/, /^updat
 const REMIND_HOURS = [3, 1];
 const ISO = /^\d{4}-\d\d-\d\dT\d\d:\d\d(:\d\d(\.\d{1,3})?)?(Z|[+-]\d\d:\d\d)$/;
 const enc = new TextEncoder();
+const VERSION = 4;
 
 export default {
   async fetch(req, env) {
     const logs = [];
     let res;
     try { res = await route(req, env, logs); }
-    catch (e) { res = json({ error: e && e.code ? e.code : 'internal' }, e && e.status ? e.status : 500, req); }
+    catch (e) { res = json(Object.assign({ error: e && e.code ? e.code : 'internal', v: VERSION }, e && e.extra ? e.extra : {}), e && e.status ? e.status : 500, req); }
     await flushLog(env, logs);
     return res;
   },
@@ -86,7 +87,7 @@ async function flushLog(env, logs) {
 async function route(req, env, logs) {
   const url = new URL(req.url); const p = url.pathname;
   if (req.method === 'OPTIONS') return new Response(null, { status: req.headers.get('Origin') === APP_ORIGIN ? 204 : 403, headers: corsHeaders(req) });
-  if (req.method === 'GET' && p === '/config') { const v = await vapid(env); return json({ publicKey: v.publicKey }, 200, req); }
+  if (req.method === 'GET' && p === '/config') { const v = await vapid(env); return json({ publicKey: v.publicKey, v: VERSION, enroll: normCode(env.ENROLL_CODE).length >= 10 }, 200, req); }
   if (req.method !== 'POST') return json({ error: 'not_found' }, 404, req);
 
   if (p === '/register') {
@@ -101,7 +102,8 @@ async function route(req, env, logs) {
       if (ref.length < 10) throw new HttpError(503, 'enroll_not_configured');
       const code = normCode(str(b.code, 100));
       if (!code) throw new HttpError(409, 'need_code');
-      if (!sameHex(await sha256hex(code), await sha256hex(ref))) throw new HttpError(403, 'bad_code');
+      // En cas d'erreur, seules les longueurs sont renvoyées (jamais le code) pour aider à repérer une faute de frappe.
+      if (!sameHex(await sha256hex(code), await sha256hex(ref))) { const e = new HttpError(403, 'bad_code'); e.extra = { got: code.length, want: ref.length }; throw e; }
     }
     const sub = await checkSubscription(b.subscription);
     const v = await vapid(env);

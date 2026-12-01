@@ -11,7 +11,7 @@
   const API = 'https://gmail.googleapis.com/gmail/v1/users/me';
   const SCOPE = 'https://www.googleapis.com/auth/gmail.modify';
   const AUTH_URL = 'https://accounts.google.com/o/oauth2/v2/auth';
-  const VERSION = 'v2.4';
+  const VERSION = 'v2.5';
   // Relais de notifications (Cloudflare Worker) : seule adresse autorisée en plus de Google.
   const RELAY = (() => { try { const u = new URL(String(CFG.relay || '')); return u.protocol === 'https:' && !u.username && !u.password && !u.port && /^[a-z0-9-]+\.[a-z0-9-]+\.workers\.dev$/.test(u.hostname) ? u.origin : ''; } catch (e) { return ''; } })();
 
@@ -1080,7 +1080,7 @@
     const opt = o || {};
     const r = await fetch(RELAY + path, { method: opt.method || 'POST', headers: Object.assign({}, opt.body ? { 'Content-Type': 'application/json' } : {}, opt.auth ? { Authorization: 'Bearer ' + opt.auth } : {}), body: opt.body ? JSON.stringify(opt.body) : undefined, cache: 'no-store', credentials: 'omit', referrerPolicy: 'no-referrer' });
     let j = {}; try { j = await r.json(); } catch (e) { j = {}; }
-    if (!r.ok) { const err = new Error(String(j.error || ('HTTP ' + r.status)).slice(0, 40)); err.code = String(j.error || ''); err.status = r.status; throw err; }
+    if (!r.ok) { const err = new Error(String(j.error || ('HTTP ' + r.status)).slice(0, 40)); err.code = String(j.error || ''); err.status = r.status; err.data = j; throw err; }
     return j;
   }
   async function pushOn(code) {
@@ -1109,7 +1109,12 @@
     } catch (e) {
       if (e.code === 'need_code') { pushUi.needCode = true; pushUi.msg = 'Entre ton code d’activation (celui enregistré chez Cloudflare sous le nom ENROLL_CODE).'; }
       else if (e.code === 'enroll_not_configured') pushUi.msg = 'Le code d’activation n’est pas encore enregistré chez Cloudflare (secret ENROLL_CODE, 10 caractères minimum).';
-      else if (e.code === 'bad_code') { pushUi.needCode = true; pushUi.msg = 'Code d’activation incorrect.'; }
+      else if (e.code === 'bad_code') {
+        pushUi.needCode = true; const d = e.data || {};
+        pushUi.msg = !d.v ? 'Code refusé par une ANCIENNE version du relais : recolle le code du relais dans Cloudflare puis clique sur Deploy.'
+          : d.got !== d.want ? 'Code incorrect : le relais attend ' + d.want + ' lettres ou chiffres, tu en as tapé ' + d.got + ' (espaces, accents et symboles ne comptent pas).'
+            : 'Code incorrect : la longueur est bonne (' + d.got + ' lettres ou chiffres) mais au moins un caractère diffère.';
+      }
       else if (e.code === 'key_changed') { pushUi.pub = ''; pushUi.msg = 'Le relais a changé de clé : réessaie.'; }
       else pushUi.msg = 'Activation impossible (' + String(e.code || e.message || e).slice(0, 60) + ').';
     }
