@@ -11,7 +11,7 @@
   const API = 'https://gmail.googleapis.com/gmail/v1/users/me';
   const SCOPE = 'https://www.googleapis.com/auth/gmail.modify';
   const AUTH_URL = 'https://accounts.google.com/o/oauth2/v2/auth';
-  const VERSION = 'v3.1';
+  const VERSION = 'v3.2';
   // Relais de notifications (Cloudflare Worker) : seule adresse autorisée en plus de Google.
   const RELAY = (() => { try { const u = new URL(String(CFG.relay || '')); return u.protocol === 'https:' && !u.username && !u.password && !u.port && /^[a-z0-9-]+\.[a-z0-9-]+\.workers\.dev$/.test(u.hostname) ? u.origin : ''; } catch (e) { return ''; } })();
 
@@ -925,6 +925,57 @@
     guard(async () => { await feedMore(f, 20); await Promise.all([loadCounts(), loadPubs()]); saveCache(); });
   }
 
+  /* --- Archivage des vieux mails (retire seulement « Boîte de réception », rien n'est supprimé) --- */
+  const ARCH_Q = 'in:inbox older_than:1y -is:starred';
+  const ARCH_MAX = 60000;
+  const arch = { msg: '', last: null };
+  async function archiveOld() {
+    if (view.busy) return;
+    if (pend) flushPending();
+    if (!data.labels) await loadLabels();
+    view.busy = true; arch.msg = 'Je compte les mails de plus d’un an…'; render();
+    let ids = [], more = false;
+    try {
+      const all = await listIds(ARCH_Q, ARCH_MAX + 1); more = all.length > ARCH_MAX;
+      // Contrôle exact par identifiant : les mails étoilés ou suivis par l'appli (À traiter, train) restent dans la boîte.
+      const keep = new Set();
+      for (const P of ['STARRED', lid(FLAG.todo), lid(FLAG.train)].filter(Boolean)) for (const m of await listIds(ARCH_Q.replace(' -is:starred', ''), ARCH_MAX, [P])) keep.add(m.id);
+      ids = all.slice(0, ARCH_MAX).map(m => m.id).filter(id => !keep.has(id));
+    } catch (e) { view.busy = false; arch.msg = ''; if (!(e instanceof AuthPending)) toast(errText(e)); render(); return; }
+    view.busy = false; arch.msg = ''; render();
+    if (!ids.length) { toast('Aucun mail de plus d’un an dans ta boîte de réception.'); return; }
+    if (!(await confirmSheet('Archiver ' + plural(ids.length, 'mail') + ' de plus d’un an ?',
+      'Ils sortent seulement de la boîte de réception : rien n’est supprimé. Tu les retrouves dans « Tous les messages », dans leurs libellés et avec la recherche Gmail. Les mails avec une étoile restent.' + (more ? ' Il en restera : relance ensuite pour finir.' : ''),
+      'Archiver'))) return;
+    if (!ensureTime(5)) return;
+    const done = await runArchive(ids, true);
+    if (done) arch.last = ids.slice(0, done);
+    if (done && done === ids.length) toast(plural(done, 'mail') + ' archivé' + (done > 1 ? 's' : '') + '.', { btn: 'Annuler', onBtn: undoArchive, ms: 10000 });
+    render();
+  }
+  async function undoArchive() {
+    if (view.busy || !arch.last) return;
+    if (!ensureTime(5)) return;
+    const ids = arch.last; const done = await runArchive(ids, false);
+    if (done === ids.length) arch.last = null; else if (done) arch.last = ids.slice(done);
+    if (done) toast(plural(done, 'mail') + ' remis dans la boîte de réception.');
+    render();
+  }
+  async function runArchive(ids, out) {
+    view.busy = true; let done = 0;
+    const tick = () => { arch.msg = (out ? 'Archivage : ' : 'Retour dans la boîte : ') + fmt(done) + ' / ' + fmt(ids.length); throttle(); };
+    tick();
+    try {
+      for (let i = 0; i < ids.length; i += 1000) {
+        const chunk = ids.slice(i, i + 1000);
+        await api('/messages/batchModify', { cost: 50, method: 'POST', body: out ? { ids: chunk, removeLabelIds: ['INBOX'] } : { ids: chunk, addLabelIds: ['INBOX'] } });
+        done += chunk.length; tick();
+      }
+    } catch (e) { if (!(e instanceof AuthPending)) toast(errText(e) + (done ? ' (' + fmt(done) + ' déjà faits)' : '')); }
+    view.busy = false; arch.msg = '';
+    return done;
+  }
+
   /* --- Lecture d'un mail dans l'appli --- */
   function closeReader() {
     const R = $('reader'); if (!R) return;
@@ -1111,6 +1162,11 @@
       h('div', { class: 'item' }, h('div', null, h('b', { text: 'Se déconnecter' }), h('small', { text: 'Révoque l’accès de l’appli sur ce téléphone' })), h('button', { class: 'btn', type: 'button', disabled: view.busy, onclick: async () => { if (view.busy) return; if (await confirmSheet('Se déconnecter ?', 'L’accès de l’appli à ton Gmail sera révoqué sur ce téléphone.', 'Se déconnecter')) signOut(); } }, 'Déconnexion')),
       h('div', { class: 'item' }, h('div', null, h('b', { text: 'Accès Google' }), h('small', { text: 'Pour retirer définitivement l’accès' })), h('a', { class: 'btn', href: 'https://myaccount.google.com/connections' }, 'Gérer'))));
     if (RELAY) nodes.push(...pushSection());
+    nodes.push(h('h2', { text: 'Boîte de réception' }), h('div', { class: 'card set' },
+      h('div', { class: 'item' }, h('div', null, h('b', { text: 'Archiver les mails de plus d’un an' }), h('small', { text: arch.msg || 'Ils quittent la boîte de réception mais restent dans leurs libellés et dans la recherche. Rien n’est supprimé. Les mails avec une étoile restent.' })),
+        h('button', { class: 'btn', type: 'button', disabled: view.busy, onclick: archiveOld }, 'Archiver')),
+      arch.last ? h('div', { class: 'item' }, h('div', null, h('b', { text: 'Annuler l’archivage' }), h('small', { text: 'Remet ' + plural(arch.last.length, 'mail') + ' dans la boîte de réception' })),
+        h('button', { class: 'btn', type: 'button', disabled: view.busy, onclick: undoArchive }, 'Remettre')) : null));
     nodes.push(h('h2', { text: 'Expéditeurs gardés' }), h('div', { class: 'card set' }, cl.kept.size ? [...cl.kept].map(e => h('div', { class: 'item' }, h('div', null, h('b', { text: labelFor(e) }), h('small', { text: e })), h('button', { class: 'btn', type: 'button', onclick: () => { cl.kept.delete(e); store.set('kept', [...cl.kept]); render(); } }, 'Remettre'))) : h('div', { class: 'empty', text: 'Aucun pour l’instant.' })));
     nodes.push(h('h2', { text: 'Sécurité' }), h('div', { class: 'card set' }, [
       'Aucun serveur : l’appli parle directement à Gmail depuis ton téléphone.',

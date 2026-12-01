@@ -1,8 +1,8 @@
 # Tri des mails
 
-Web app iPhone (installable sur l'écran d'accueil) pour trier sa boîte Gmail. L'écran d'accueil montre les trains MAX JEUNE à confirmer, les mails à traiter et 8 catégories. On lit les mails dans l'appli, on cherche, on tire vers le bas pour actualiser, et on glisse un mail vers la gauche pour le marquer traité ou mettre une pub à la corbeille (avec « Annuler »). Les suppressions groupées demandent toujours une confirmation.
+Web app iPhone (installable sur l'écran d'accueil) pour trier sa boîte Gmail. L'écran d'accueil montre les trains MAX JEUNE à confirmer, les mails à traiter et 11 catégories. On lit les mails dans l'appli, on cherche, on tire vers le bas pour actualiser, et on glisse un mail vers la gauche pour le marquer traité ou mettre une pub à la corbeille (avec « Annuler »). Les suppressions groupées demandent toujours une confirmation. Dans Réglages, un bouton archive les mails de plus d'un an (ils quittent la boîte de réception, rien n'est supprimé, et on peut annuler).
 
-Le classement est fait 3 fois par jour par une tâche planifiée Claude, qui pose des étiquettes `Tri/…` dans Gmail. Cette appli lit ces étiquettes et agit directement sur Gmail depuis le téléphone, sans serveur.
+Le classement est fait 3 fois par jour par une tâche planifiée Claude, qui pose des libellés dans Gmail (Administratif, Banque, Billets, Pubs…). Cette appli lit ces étiquettes et agit directement sur Gmail depuis le téléphone, sans serveur.
 
 Détails sécurité : [SECURITY.md](SECURITY.md).
 
