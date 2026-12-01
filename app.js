@@ -11,7 +11,9 @@
   const API = 'https://gmail.googleapis.com/gmail/v1/users/me';
   const SCOPE = 'https://www.googleapis.com/auth/gmail.modify';
   const AUTH_URL = 'https://accounts.google.com/o/oauth2/v2/auth';
-  const VERSION = 'v2.0';
+  const VERSION = 'v2.1';
+  // Relais de notifications (Cloudflare Worker) : seule adresse autorisée en plus de Google.
+  const RELAY = (() => { try { const u = new URL(String(CFG.relay || '')); return u.protocol === 'https:' && !u.username && !u.password && !u.port && /^[a-z0-9-]+\.[a-z0-9-]+\.workers\.dev$/.test(u.hostname) ? u.origin : ''; } catch (e) { return ''; } })();
 
   const CATS = [
     { key: 'important', label: 'Tri/Important', name: 'Important', emo: '❗', desc: 'Banque, CAF, assurance maladie, santé, assurances, impôts.' },
@@ -303,6 +305,7 @@
   }
   async function signOut() {
     const tok = auth.token; auth.signedOut = true; auth.token = null; auth.exp = 0; if (pend) { clearTimeout(pend.timer); pend = null; }
+    if (store.get('push', false)) { try { await pushOff(); } catch (e) { /* hors ligne : l'abonnement expirera */ } }
     try { for (const k of Object.keys(localStorage)) if (k.startsWith('tri.')) localStorage.removeItem(k); for (const k of Object.keys(sessionStorage)) if (k.startsWith('tri.')) sessionStorage.removeItem(k); } catch (e) { /* rien */ }
     ui.clean.status = {}; ui.clean.kept = new Set();
     if (tok) { try { await fetch('https://oauth2.googleapis.com/revoke', { method: 'POST', keepalive: true, headers: { 'Content-Type': 'application/x-www-form-urlencoded' }, body: 'token=' + encodeURIComponent(tok), credentials: 'omit', referrerPolicy: 'no-referrer' }); } catch (e) { /* hors ligne : le jeton expirera seul en moins d'une heure */ } }
@@ -769,7 +772,11 @@
   }
   async function tripDone(g, word) {
     ui.trip[g.key] = { work: true }; render();
-    try { await threadModify(g.threads, [lid('Tri/Billets')], [lid(FLAG.train)]); ui.trip[g.key] = { done: word }; toast('Noté : plus de rappel pour ce train.'); }
+    try {
+      await threadModify(g.threads, [lid('Tri/Billets')], [lid(FLAG.train)]); ui.trip[g.key] = { done: word }; toast('Noté : plus de rappel pour ce train.');
+      const dk = store.get('devkey', '');
+      if (RELAY && store.get('push', false) && dk) relayCall('/train-done', { auth: dk, body: { keys: [g.ref, g.key].filter(x => typeof x === 'string' && x), threads: g.threads } }).catch(() => {});
+    }
     catch (e) { if (e instanceof AuthPending) return; ui.trip[g.key] = { err: errText(e) }; }
     saveCache(); render();
   }
@@ -1035,6 +1042,7 @@
       h('div', { class: 'item' }, h('div', null, h('b', { text: auth.email || 'Gmail' }), h('small', { text: 'Session valide encore ' + Math.max(0, Math.round((auth.exp - Date.now()) / 6e4)) + ' min' }))),
       h('div', { class: 'item' }, h('div', null, h('b', { text: 'Se déconnecter' }), h('small', { text: 'Révoque l’accès de l’appli sur ce téléphone' })), h('button', { class: 'btn', type: 'button', disabled: view.busy, onclick: async () => { if (view.busy) return; if (await confirmSheet('Se déconnecter ?', 'L’accès de l’appli à ton Gmail sera révoqué sur ce téléphone.', 'Se déconnecter')) signOut(); } }, 'Déconnexion')),
       h('div', { class: 'item' }, h('div', null, h('b', { text: 'Accès Google' }), h('small', { text: 'Pour retirer définitivement l’accès' })), h('a', { class: 'btn', href: 'https://myaccount.google.com/connections' }, 'Gérer'))));
+    if (RELAY) nodes.push(...pushSection());
     nodes.push(h('h2', { text: 'Expéditeurs gardés' }), h('div', { class: 'card set' }, cl.kept.size ? [...cl.kept].map(e => h('div', { class: 'item' }, h('div', null, h('b', { text: labelFor(e) }), h('small', { text: e })), h('button', { class: 'btn', type: 'button', onclick: () => { cl.kept.delete(e); store.set('kept', [...cl.kept]); render(); } }, 'Remettre'))) : h('div', { class: 'empty', text: 'Aucun pour l’instant.' })));
     nodes.push(h('h2', { text: 'Sécurité' }), h('div', { class: 'card set' }, [
       'Aucun serveur : l’appli parle directement à Gmail depuis ton téléphone.',
@@ -1054,6 +1062,94 @@
       configured() ? h('button', { class: 'btn primary', type: 'button', onclick: () => startAuth(false) }, 'Se connecter avec Google') : null,
       h('p', { class: 'note', text: 'Aucun serveur, aucun stockage de ton accès : la connexion reste sur ce téléphone.' })));
   }
+
+
+  /* ------------------------------------------------------------------ */
+  /* Notifications (Web Push via le relais Cloudflare)                   */
+  /* ------------------------------------------------------------------ */
+  const pushUi = { busy: false, msg: '', needCode: false, pub: '' };
+  const validDevKey = () => { const k = store.get('devkey', ''); return typeof k === 'string' && /^[A-Za-z0-9_-]{43}$/.test(k) ? k : ''; };
+  // Clé publique du relais chargée à l'avance : sur iPhone, l'abonnement doit suivre de près le geste.
+  function prefetchRelayKey() { if (pushUi.pub || pushUi.fetching) return; pushUi.fetching = true; relayCall('/config', { method: 'GET' }).then(c => { if (typeof c.publicKey === 'string' && /^[A-Za-z0-9_-]{80,100}$/.test(c.publicKey)) pushUi.pub = c.publicKey; }).catch(() => {}).finally(() => { pushUi.fetching = false; }); }
+  const pushSupported = () => 'serviceWorker' in navigator && 'PushManager' in window && 'Notification' in window;
+  const isStandalone = () => (window.matchMedia && window.matchMedia('(display-mode: standalone)').matches) || navigator.standalone === true;
+  function b64uBytes(s) { const t = String(s || '').replace(/-/g, '+').replace(/_/g, '/'); const b = atob(t + '==='.slice((t.length + 3) % 4)); return Uint8Array.from(b, c => c.charCodeAt(0)); }
+  function bytesB64u(a) { let s = ''; for (const x of a) s += String.fromCharCode(x); return btoa(s).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, ''); }
+  function sameBytes(buf, arr) { if (!buf) return false; const a = new Uint8Array(buf); return a.length === arr.length && a.every((x, i) => x === arr[i]); }
+  async function relayCall(path, o) {
+    const opt = o || {};
+    const r = await fetch(RELAY + path, { method: opt.method || 'POST', headers: Object.assign({}, opt.body ? { 'Content-Type': 'application/json' } : {}, opt.auth ? { Authorization: 'Bearer ' + opt.auth } : {}), body: opt.body ? JSON.stringify(opt.body) : undefined, cache: 'no-store', credentials: 'omit', referrerPolicy: 'no-referrer' });
+    let j = {}; try { j = await r.json(); } catch (e) { j = {}; }
+    if (!r.ok) { const err = new Error(String(j.error || ('HTTP ' + r.status)).slice(0, 40)); err.code = String(j.error || ''); err.status = r.status; throw err; }
+    return j;
+  }
+  async function pushOn(code) {
+    pushUi.msg = '';
+    // Sur iPhone, la demande d'autorisation doit partir directement du geste (aucune attente avant).
+    let perm = 'default'; try { perm = await Notification.requestPermission(); } catch (e) { perm = 'denied'; }
+    if (perm !== 'granted') { pushUi.msg = 'Autorisation refusée. Pour l’accorder : Réglages de l’iPhone → Notifications → Tri.'; render(); return; }
+    pushUi.busy = true; render();
+    try {
+      const reg = await navigator.serviceWorker.register('sw.js', { scope: './' });
+      await navigator.serviceWorker.ready;
+      let pub = pushUi.pub;
+      if (!pub) { const cfg = await relayCall('/config', { method: 'GET' }); pub = String(cfg.publicKey || ''); }
+      if (!/^[A-Za-z0-9_-]{80,100}$/.test(pub)) throw new Error('clé du relais invalide');
+      const cfg = { publicKey: pub };
+      const appKey = b64uBytes(cfg.publicKey);
+      let sub = await reg.pushManager.getSubscription();
+      if (sub && !sameBytes(sub.options && sub.options.applicationServerKey, appKey)) { try { await sub.unsubscribe(); } catch (e) { /* rien */ } sub = null; }
+      if (!sub) sub = await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: appKey });
+      let dk = validDevKey();
+      if (!dk) { dk = bytesB64u(crypto.getRandomValues(new Uint8Array(32))); store.set('devkey', dk); } // gardée avant l'envoi : pas de blocage si la réponse se perd
+      const c = String(code || '').toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 30);
+      await relayCall('/register', { body: { subscription: sub.toJSON(), deviceKey: dk, publicKey: cfg.publicKey, code: c || undefined } });
+      store.set('push', true); pushUi.needCode = false;
+      pushUi.msg = 'Notifications activées ✓ Appuie sur « Tester » pour vérifier.';
+    } catch (e) {
+      if (e.code === 'need_code') { pushUi.needCode = true; pushUi.msg = 'Entre ton code d’activation (donné par Claude dans la conversation).'; }
+      else if (e.code === 'bad_code') { pushUi.needCode = true; pushUi.msg = 'Code d’activation incorrect.'; }
+      else if (e.code === 'key_changed') { pushUi.pub = ''; pushUi.msg = 'Le relais a changé de clé : réessaie.'; }
+      else pushUi.msg = 'Activation impossible (' + String(e.code || e.message || e).slice(0, 60) + ').';
+    }
+    pushUi.busy = false; render();
+  }
+  async function pushTest() {
+    pushUi.busy = true; pushUi.msg = ''; render();
+    try { const r = await relayCall('/test', { auth: store.get('devkey', '') }); pushUi.msg = r.ok ? 'Notification envoyée : elle arrive dans quelques secondes.' : 'Apple a refusé l’envoi (code ' + r.status + '). Désactive puis réactive.'; }
+    catch (e) { if (e.status === 401) { store.del('push'); pushUi.msg = 'Cet iPhone n’est plus inscrit : réactive les notifications.'; } else pushUi.msg = 'Relais injoignable (' + String(e.code || e.message).slice(0, 40) + ').'; }
+    pushUi.busy = false; render();
+  }
+  async function pushOff() {
+    // La clé de l'iPhone est gardée : il pourra réactiver sans code. (La déconnexion, elle, efface tout.)
+    const dk = validDevKey();
+    try { if (dk) await relayCall('/unregister', { auth: dk }); }
+    catch (e) { if (e.status !== 401) throw e; }
+    finally {
+      try { const reg = await navigator.serviceWorker.getRegistration('./'); const sub = reg && await reg.pushManager.getSubscription(); if (sub) await sub.unsubscribe(); } catch (e) { /* rien */ }
+      store.del('push');
+    }
+  }
+  function pushSection() {
+    const on = !!store.get('push', false); const perm = pushSupported() ? Notification.permission : 'unsupported';
+    if (!on && pushSupported()) prefetchRelayKey();
+    const askCode = !on && (pushUi.needCode || !validDevKey());
+    const status = !pushSupported() ? (isStandalone() ? 'Ton iPhone doit être en iOS 16.4 ou plus.' : 'Ouvre Tri depuis son icône sur l’écran d’accueil pour activer les notifications.')
+      : perm === 'denied' ? 'Bloquées dans les réglages de l’iPhone : Réglages → Notifications → Tri.'
+        : on ? 'Activées : bilans 3 fois par jour et rappels de trains.' : 'Bilans 3 fois par jour et rappels 3 h puis 1 h avant l’échéance d’un train.';
+    const items = [h('div', { class: 'item' }, h('div', null, h('b', { text: 'Sur cet iPhone' }), h('small', { text: status })),
+      pushSupported() && perm !== 'denied' ? (on
+        ? h('button', { class: 'btn', type: 'button', disabled: pushUi.busy, onclick: pushTest }, 'Tester')
+        : askCode ? null : h('button', { class: 'btn primary', type: 'button', disabled: pushUi.busy, onclick: () => pushOn('') }, 'Activer')) : null)];
+    if (askCode && pushSupported() && perm !== 'denied') {
+      const input = h('input', { class: 'code', type: 'text', autocapitalize: 'characters', autocomplete: 'off', autocorrect: 'off', spellcheck: 'false', maxlength: '30', placeholder: 'Code d’activation', 'aria-label': 'Code d’activation' });
+      items.push(h('form', { class: 'item', onsubmit: e => { e.preventDefault(); const c = String(input.value || '').toUpperCase().replace(/[^A-Z0-9]/g, ''); if (c.length >= 16) pushOn(c); else { pushUi.msg = 'Le code fait 20 caractères (colle-le depuis la conversation avec Claude).'; render(); } } }, input, h('button', { class: 'btn primary', type: 'submit', disabled: pushUi.busy }, 'Activer')));
+    }
+    if (on) items.push(h('div', { class: 'item' }, h('div', null, h('b', { text: 'Désactiver' }), h('small', { text: 'Plus aucune notification sur cet iPhone' })),
+      h('button', { class: 'btn', type: 'button', disabled: pushUi.busy, onclick: async () => { pushUi.busy = true; render(); try { await pushOff(); pushUi.msg = 'Notifications désactivées.'; } catch (e) { pushUi.msg = 'Relais injoignable : réessaie.'; } pushUi.busy = false; render(); } }, 'Désactiver')));
+    return [h('h2', { text: 'Notifications' }), h('div', { class: 'card set' }, items), pushUi.msg ? h('p', { class: 'note', text: pushUi.msg }) : null].filter(Boolean);
+  }
+  if (RELAY && store.get('push', false) && pushSupported()) navigator.serviceWorker.register('sw.js', { scope: './' }).catch(() => {});
 
   /* --- Tirer pour actualiser --- */
   (function pullToRefresh() {

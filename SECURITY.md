@@ -35,6 +35,22 @@ L'accès à la boîte Gmail. C'est la clé de tous les autres comptes (réinitia
 | Données laissées sur le téléphone | Seuls l'adresse mail (pour pré-remplir la connexion), la liste des expéditeurs « gardés », l'état des désabonnements (sans les liens, souvent personnels), les compteurs affichés à l'accueil et l'état du limiteur de requêtes sont stockés. Le contenu des mails ne l'est jamais. Tout est effacé à la déconnexion. |
 | Déconnexion | Le jeton est révoqué auprès de Google, et toute opération en cours est stoppée (aucune requête ni reconnexion après la déconnexion). L'accès peut aussi être retiré à tout moment sur myaccount.google.com/connections. |
 
+## Notifications (relais Cloudflare)
+
+Les notifications passent par un petit relais (Cloudflare Worker, code dans `relay/worker.js`) hébergé sur le compte Cloudflare de Clément.
+
+| Point | Mesure |
+|---|---|
+| Accès à Gmail | **Aucun.** Le relais ne voit jamais l'accès Gmail : il reçoit seulement le texte des notifications et la liste des trains à confirmer. Un problème sur le compte Cloudflare ne donne donc pas accès aux mails. |
+| Qui peut envoyer une notification | Seule la tâche planifiée Claude, avec une clé d'envoi secrète. Le relais ne connaît que l'empreinte SHA-256 de cette clé. La clé de l'iPhone ne permet pas d'envoyer. |
+| Qui peut recevoir les notifications | Un seul appareil. **Toute** inscription d'un nouvel appareil, y compris la toute première, exige le code d'activation personnel de Clément (20 caractères, environ 100 bits, impossible à deviner). Le relais n'en connaît que l'empreinte. La tâche planifiée ne connaît pas ce code : un mail piégé ne peut donc pas faire inscrire un autre téléphone. Désactiver ou un abonnement expiré ne libère jamais la place : seul le même iPhone (avec sa clé) peut se réinscrire sans code. |
+| Détournement du relais (SSRF) | Il ne contacte que les vrais services de notification (Apple, Google, Mozilla, Microsoft), sur le port standard. |
+| Robustesse | Lecture des requêtes plafonnée à 16 Ko, clés de chiffrement vérifiées à l'inscription, échéances refusées si le fuseau horaire manque, rappels marqués avant l'envoi (pas de rafale de doublons), rappel inutile après l'échéance (durée de vie limitée). |
+| Chiffrement | Contenu chiffré de bout en bout jusqu'à l'iPhone (RFC 8291), envoi signé (VAPID). Clés VAPID générées par le relais lui-même et gardées dans son stockage Cloudflare : aucune clé ne passe par la conversation ni par le code. |
+| Contenu | Mêmes règles que les notifications Claude : jamais de code, montant, numéro de compte ni détail de santé. Le service worker affiche uniquement du texte et n'ouvre que l'appli elle-même. Il n'a ni cache ni interception des requêtes. |
+| Données gardées par le relais | L'abonnement de l'iPhone, les trains à confirmer (trajet, échéance, identifiants des conversations), les trains déjà confirmés pendant 7 jours, et les 10 derniers résultats d'envoi. Les références de réservation SNCF ne sont jamais stockées en clair (empreinte seulement). Rien d'autre. |
+| Déconnexion | Se déconnecter de l'appli désinscrit aussi l'iPhone du relais. |
+
 ## Limites connues
 
 - GitHub Pages ne permet pas d'envoyer des en-têtes HTTP personnalisés : la CSP est posée par balise `<meta>`, et la protection anti-cadre est faite en JavaScript.
@@ -62,3 +78,11 @@ Nouvelle relecture complète par un relecteur indépendant après la refonte (le
 - **Moyen** : un mail piégé avec des liens imbriqués pouvait figer la lecture plusieurs secondes. Lecture désormais bornée (test : moins de 0,3 s).
 - **Faibles** : déconnexion qui stoppe tout, étiquettes reconnues quelle que soit leur écriture (accents, majuscules), étiquettes perso protectrices, guillemets retirés de la recherche, liens de désabonnement non enregistrés, liste des messageries grand public complétée.
 - Points vérifiés sans problème : injection de code (XSS), politique CSP, connexion Google, désabonnement, limiteur de requêtes, liens.
+
+### Relecture indépendante du relais de notifications (déc. 2026)
+
+Points relevés, tous corrigés puis retestés (tests du relais dans le vrai moteur Cloudflare, contenu déchiffré par une bibliothèque de référence) :
+
+- **Élevé** : l'inscription était « premier arrivé, premier servi » quand aucun appareil n'était inscrit. Désormais le code d'activation personnel est toujours exigé.
+- **Moyens** : code d'appairage à 6 chiffres trop court face au stockage Cloudflare, supprimé ; doublons de rappels possibles, corrigé ; échéances sans fuseau, désormais refusées ; clé d'envoi capable d'inscrire un appareil, ce n'est plus le cas.
+- **Faibles** : références SNCF stockées en clair, lecture des requêtes sans plafond, clés invalides acceptées, clé de l'iPhone perdue si la réponse se perd, train confirmé qui pouvait revenir, rappel livré après l'échéance. Tous corrigés.
