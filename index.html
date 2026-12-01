@@ -1,0 +1,42 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; connect-src https://gmail.googleapis.com https://oauth2.googleapis.com; manifest-src 'self'; base-uri 'none'; form-action 'none'; upgrade-insecure-requests">
+<meta name="referrer" content="no-referrer">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="color-scheme" content="light dark">
+<meta name="theme-color" content="#f2f2f7" media="(prefers-color-scheme: light)">
+<meta name="theme-color" content="#000000" media="(prefers-color-scheme: dark)">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="default">
+<meta name="apple-mobile-web-app-title" content="Tri">
+<title>Tri des mails</title>
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="apple-touch-icon" href="icons/icon-180.png">
+<link rel="icon" type="image/png" href="icons/icon-192.png">
+<link rel="stylesheet" href="styles.css">
+</head>
+<body>
+<div id="app" class="app" aria-live="polite">
+  <div class="boot">Chargement…</div>
+</div>
+<nav id="tabs" class="tabs" hidden aria-label="Navigation">
+  <button type="button" data-tab="home" class="on"><span class="ti" data-icon="tray"></span><span>Accueil</span></button>
+  <button type="button" data-tab="clean"><span class="ti" data-icon="broom"></span><span>Nettoyer</span></button>
+  <button type="button" data-tab="settings"><span class="ti" data-icon="gear"></span><span>Réglages</span></button>
+</nav>
+<div id="sheet" class="sheet" hidden role="dialog" aria-modal="true" aria-labelledby="sheetTitle">
+  <div class="sheet-card">
+    <p id="sheetTitle" class="sheet-title"></p>
+    <p id="sheetText" class="sheet-text"></p>
+    <button type="button" id="sheetOk" class="sheet-btn danger"></button>
+    <button type="button" id="sheetNo" class="sheet-btn">Annuler</button>
+  </div>
+</div>
+<div id="toast" class="toast" hidden role="status"></div>
+<script src="config.js"></script>
+<script src="app.js"></script>
+</body>
+</html>

@@ -1,0 +1,52 @@
+# Sécurité — Tri des mails
+
+Appli web personnelle, installée sur l'écran d'accueil d'un iPhone, qui lit et range une boîte Gmail.
+
+## Ce qu'on protège
+
+L'accès à la boîte Gmail. C'est la clé de tous les autres comptes (réinitialisation de mots de passe), donc c'est la cible principale.
+
+## Architecture
+
+- **Aucun serveur.** Des fichiers statiques (HTML, CSS, JS) hébergés sur GitHub Pages. Le téléphone parle directement à l'API Gmail de Google.
+- **Aucun secret dans le code.** Le seul identifiant est l'ID client OAuth, public par conception (pas de « client secret »).
+- **Aucun script tiers.** Pas de CDN, de police externe, de statistiques, de publicité ni de traceur.
+
+## Mesures
+
+| Risque | Mesure |
+|---|---|
+| Vol de l'accès Gmail | Jeton gardé **en mémoire uniquement**, jamais dans localStorage, sessionStorage, cookie ou fichier. Il expire seul en moins d'une heure. Il est retiré de l'URL dès l'arrivée (`history.replaceState`). |
+| Injection de code (XSS) via un mail piégé | **Aucun `innerHTML`** : tout le contenu des mails est inséré avec `textContent`. Politique CSP stricte : `script-src 'self'`, sans `unsafe-inline` ni `unsafe-eval`. |
+| Fuite vers un site tiers | CSP `connect-src` limité à `gmail.googleapis.com` et `oauth2.googleapis.com`. `default-src 'none'`, `img-src 'self'`, `Referrer-Policy: no-referrer`. |
+| Liens piégés (`javascript:`, `data:`…) | Seuls les liens `https://` sont rendus cliquables, toujours en `rel="noopener noreferrer"`. |
+| Détournement de la connexion (CSRF / injection de jeton) | Paramètre `state` aléatoire (128 bits) vérifié au retour de Google. Le jeton est contrôlé auprès de Google (`tokeninfo`) : il doit avoir été émis pour CET identifiant client, avec le bon droit d'accès. |
+| Appli affichée dans un cadre (clickjacking) | L'appli refuse de démarrer si elle est dans une iframe. |
+| Injection d'en-têtes dans les mails de désabonnement | Adresse validée par une expression stricte. Retours à la ligne supprimés de l'objet et du corps, longueur limitée. |
+| Suppression par erreur | Aucune suppression automatique. Chaque suppression demande une confirmation et passe par la corbeille (30 jours). Un filet de sécurité exclut toujours les billets, réservations, commandes, colis, factures, paiements, mails avec pièce jointe, étoile ou marqués « importants » par Gmail, et toutes les catégories non publicitaires. |
+| Conversation mixte (un billet et une pub dans le même fil) | La suppression se fait **mail par mail**, jamais par conversation entière. Chaque mail candidat est revérifié par l'appli juste avant la corbeille, à partir de ses étiquettes réelles (étoile, important, catégories protégées), sans dépendre de la recherche Gmail. |
+| Étiquettes posées par l'IA de tri (qui lit des mails potentiellement piégés) | Elles sont traitées comme non fiables : une étiquette « Pubs » ne suffit jamais à supprimer un mail. Le filet de sécurité ci-dessus s'applique toujours. |
+| Désabonnement détourné (faire envoyer un mail arbitraire depuis ton Gmail) | Le mail part seulement vers une adresse du même domaine que l'expéditeur, avec un texte fixe (« unsubscribe »). Les adresses de destination sont affichées avant l'envoi. Sinon, un lien s'affiche avec le nom du site visible. |
+| Mail piégé qui bloque l'appli (ReDoS) | La lecture des mails de train est limitée à 20 000 caractères, avec des expressions bornées. Testé : moins de 20 ms sur des mails piégés de plus de 1 Mo. |
+| Autre site sur la même origine | L'appli est hébergée sur une organisation GitHub dédiée, qui ne contient rien d'autre. Aucune autre page ne partage son origine, donc aucune ne peut lire son stockage ni intercepter la connexion Google. |
+| Droits excessifs | Un seul droit : `gmail.modify` (lire, ranger, mettre à la corbeille, envoyer). Pas de suppression définitive possible. |
+| Données laissées sur le téléphone | Seuls l'adresse mail (pour pré-remplir la connexion), la liste des expéditeurs « gardés » et l'état des désabonnements sont stockés. Le contenu des mails ne l'est jamais. Tout est effacé à la déconnexion. |
+| Déconnexion | Le jeton est révoqué auprès de Google. L'accès peut aussi être retiré à tout moment sur myaccount.google.com/connections. |
+
+## Limites connues
+
+- GitHub Pages ne permet pas d'envoyer des en-têtes HTTP personnalisés : la CSP est posée par balise `<meta>`, et la protection anti-cadre est faite en JavaScript.
+- En mode « test » Google, il faut réautoriser l'appli régulièrement (environ chaque semaine).
+- Le classement automatique (catégories, trains, notifications) est fait par une tâche planifiée Claude, qui a son propre accès Gmail via le connecteur Claude.
+
+## Vérifications faites avant mise en ligne
+
+- Tests automatisés dans un navigateur réel, avec un Gmail simulé contenant des mails piégés (balises `<script>`, `onerror`, liens `javascript:`, injection d'en-têtes `Bcc`) : aucune exécution, aucune violation CSP, aucune requête vers un domaine non autorisé.
+- Aucune trace du jeton dans l'URL ni dans le stockage du navigateur après connexion, et stockage vide après déconnexion.
+- Relecture complète du code par un relecteur indépendant. Les 6 points relevés (2 élevés, 1 moyen, 3 faibles) ont tous été corrigés puis retestés :
+  - suppression par mail au lieu de par conversation ;
+  - désabonnement limité au domaine de l'expéditeur, avec un texte fixe ;
+  - origine dédiée ;
+  - lecture bornée des mails ;
+  - onglets Réseaux sociaux et Forums retirés du nettoyage ;
+  - nom du site affiché sur les liens.
