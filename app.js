@@ -11,19 +11,22 @@
   const API = 'https://gmail.googleapis.com/gmail/v1/users/me';
   const SCOPE = 'https://www.googleapis.com/auth/gmail.modify';
   const AUTH_URL = 'https://accounts.google.com/o/oauth2/v2/auth';
-  const VERSION = 'v2.8';
+  const VERSION = 'v2.9';
   // Relais de notifications (Cloudflare Worker) : seule adresse autorisée en plus de Google.
   const RELAY = (() => { try { const u = new URL(String(CFG.relay || '')); return u.protocol === 'https:' && !u.username && !u.password && !u.port && /^[a-z0-9-]+\.[a-z0-9-]+\.workers\.dev$/.test(u.hostname) ? u.origin : ''; } catch (e) { return ''; } })();
 
   const CATS = [
-    { key: 'important', label: 'Tri/Important', name: 'Important', emo: '❗', desc: 'Banque, CAF, assurance maladie, santé, assurances, impôts.' },
+    { key: 'important', label: 'Tri/Important', name: 'Important', emo: '❗', desc: 'CAF, ameli, impôts, administrations, logement, paie, assurances.' },
+    { key: 'banque', label: 'Tri/Banque', name: 'Banque', emo: '🏦', desc: 'Virements, paiements, infos et conditions de tes comptes.' },
     { key: 'perso', label: 'Tri/Perso & études', name: 'Perso & études', emo: '💬', desc: 'Vraies personnes, ILIS, université, alternance.' },
+    { key: 'pro', label: 'Tri/Pro', name: 'Pro', emo: '💼', desc: 'LinkedIn, offres d’emploi, réseau pro.' },
     { key: 'billets', label: 'Tri/Billets', name: 'Billets', emo: '🎟️', desc: 'Trains, concerts, cinéma, festivals, réservations.' },
     { key: 'commandes', label: 'Tri/Commandes', name: 'Commandes', emo: '📦', desc: 'Confirmations, colis, livraisons, reçus, remboursements.' },
     { key: 'abos', label: 'Tri/Abonnements', name: 'Abonnements', emo: '🔁', desc: 'Services que tu paies : renouvellements, prélèvements, fins d’essai.' },
-    { key: 'promos', label: 'Tri/Promotions', name: 'Promotions', emo: '🏷️', desc: 'Codes promo des newsletters où tu es inscrit.', deletable: true },
+    { key: 'securite', label: 'Tri/Sécurité', name: 'Sécurité', emo: '🔐', desc: 'Codes, connexions, alertes et accès à tes comptes.' },
+    { key: 'promos', label: 'Tri/Promotions', name: 'Promotions', emo: '🏷️', desc: 'Toute réduction : code promo, -30 %, 15 € offerts…', deletable: true },
     { key: 'pubs', label: 'Tri/Pubs', name: 'Pubs', emo: '📣', desc: 'Tout le reste du marketing.', deletable: true },
-    { key: 'autres', label: 'Tri/Autres', name: 'Autres', emo: '🗂️', desc: 'Codes de connexion, notifications diverses.' }
+    { key: 'autres', label: 'Tri/Autres', name: 'Autres', emo: '🗂️', desc: 'Changements de CGU, mails système, divers.' }
   ];
   const FLAG = { todo: 'Tri/À traiter', train: 'Tri/Train à confirmer' };
   const PROTECTED = CATS.filter(c => !c.deletable).map(c => c.label).concat(['Tri/Infos', FLAG.todo, FLAG.train]);

@@ -205,3 +205,7 @@ body.noscroll{overflow:hidden}
 .set .code::placeholder{text-transform:none;font-family:inherit;letter-spacing:0}
 .reader .lockinfo{flex-basis:100%;font-size:13px;color:var(--grey);margin-top:4px}
 .catchip{display:inline-block;margin-top:5px;padding:2px 9px;border-radius:999px;color:#fff;font-size:12px;font-weight:700}
+.c-banque{background:linear-gradient(135deg,#22b8e8,#0369a1)}
+.c-pro{background:linear-gradient(135deg,#2f7fd6,#0a3f8a)}
+.c-securite{background:linear-gradient(135deg,#4b5a72,#141b2d)}
+.tiles .tile:last-child:nth-child(odd){grid-column:span 2}
