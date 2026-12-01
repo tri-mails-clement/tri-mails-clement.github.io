@@ -11,7 +11,7 @@
   const API = 'https://gmail.googleapis.com/gmail/v1/users/me';
   const SCOPE = 'https://www.googleapis.com/auth/gmail.modify';
   const AUTH_URL = 'https://accounts.google.com/o/oauth2/v2/auth';
-  const VERSION = 'v3.0';
+  const VERSION = 'v3.1';
   // Relais de notifications (Cloudflare Worker) : seule adresse autorisée en plus de Google.
   const RELAY = (() => { try { const u = new URL(String(CFG.relay || '')); return u.protocol === 'https:' && !u.username && !u.password && !u.port && /^[a-z0-9-]+\.[a-z0-9-]+\.workers\.dev$/.test(u.hostname) ? u.origin : ''; } catch (e) { return ''; } })();
 
@@ -634,7 +634,7 @@
       hide: [row.threadId], label: 'Traité · rangé dans ' + cat.name,
       commit: async () => {
         await threadModify([row.threadId], [lid(cat.label)], [lid(FLAG.todo), 'INBOX', 'UNREAD', legacy].filter(Boolean));
-        dropRows(data.todos, [row.threadId]); delete data.lists[cat.key];
+        dropRows(data.todos, [row.threadId]); delete data.lists[cat.key]; updateBadge();
         try { await loadCounts(); } catch (e) { /* compteurs mis à jour au prochain chargement */ }
       }
     });
@@ -742,8 +742,17 @@
     fg.addEventListener('click', e => { if (moved) { e.stopPropagation(); e.preventDefault(); moved = false; } }, true);
   }
 
+  /* Pastille rouge sur l'icône de l'appli = nombre de mails « À traiter », mise à jour au fil des « Traité ». */
+  let lastBadge = -1;
+  function updateBadge() {
+    if (!data.todos || !data.todos.loaded) return;
+    const n = visibleRows(data.todos).length; if (n === lastBadge) return; lastBadge = n;
+    try { const p = n ? navigator.setAppBadge && navigator.setAppBadge(n) : navigator.clearAppBadge && navigator.clearAppBadge(); if (p && p.catch) p.catch(() => {}); } catch (e) { /* pastille non gérée par ce navigateur */ }
+  }
+
   /* --- Accueil --- */
   function renderHome() {
+    updateBadge();
     const today = new Date().toLocaleDateString('fr-FR', { weekday: 'long', day: 'numeric', month: 'long' });
     const c0 = cache || {};
     const nTodo = data.todos ? visibleRows(data.todos).length : c0.todo;
