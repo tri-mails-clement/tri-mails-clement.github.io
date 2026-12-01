@@ -11,7 +11,7 @@
   const API = 'https://gmail.googleapis.com/gmail/v1/users/me';
   const SCOPE = 'https://www.googleapis.com/auth/gmail.modify';
   const AUTH_URL = 'https://accounts.google.com/o/oauth2/v2/auth';
-  const VERSION = 'v2.6';
+  const VERSION = 'v2.7';
   // Relais de notifications (Cloudflare Worker) : seule adresse autorisée en plus de Google.
   const RELAY = (() => { try { const u = new URL(String(CFG.relay || '')); return u.protocol === 'https:' && !u.username && !u.password && !u.port && /^[a-z0-9-]+\.[a-z0-9-]+\.workers\.dev$/.test(u.hostname) ? u.origin : ''; } catch (e) { return ''; } })();
 
@@ -400,7 +400,7 @@
     if (data.meta.has(id)) return data.meta.get(id);
     const j = await api('/messages/' + encodeURIComponent(id), { cost: 20, query: { format: 'metadata', metadataHeaders: ['From', 'Subject', 'List-Unsubscribe'], fields: 'id,threadId,internalDate,labelIds,payload/headers' } });
     const hd = headerMap(j); const f = parseFrom(hd.from);
-    const m = { id: id, threadId: j.threadId || '', subject: dec2047(hd.subject || '(sans objet)').slice(0, 200), from: f.name, email: f.email, when: +j.internalDate || 0, unsub: String(hd['list-unsubscribe'] || '').slice(0, 2000), unread: (j.labelIds || []).includes('UNREAD') };
+    const m = { id: id, threadId: j.threadId || '', subject: dec2047(hd.subject || '(sans objet)').slice(0, 200), from: f.name, email: f.email, when: +j.internalDate || 0, unsub: String(hd['list-unsubscribe'] || '').slice(0, 2000), unread: (j.labelIds || []).includes('UNREAD'), labels: (j.labelIds || []).filter(x => typeof x === 'string').slice(0, 50) };
     data.meta.set(id, m); return m;
   }
   async function listIds(q, max, labelIds, strict) {
@@ -604,10 +604,32 @@
   }
   document.addEventListener('visibilitychange', () => { if (document.hidden && pend) flushPending(); });
 
-  function actDone(row) {
+  // Petit menu « Ranger dans… » (catégories utiles seulement) quand un mail traité n'a pas encore de catégorie.
+  function pickCategory(title) {
+    return new Promise(resolve => {
+      const opts = CATS.filter(c => !c.deletable && lid(c.label));
+      let box = null;
+      const done = v => { if (box) box.remove(); resolve(v); };
+      box = h('div', { class: 'sheet', role: 'dialog', 'aria-modal': 'true', onclick: e => { if (e.target === box) done(null); } },
+        h('div', { class: 'sheet-card' }, h('p', { class: 'sheet-title', text: title }), h('p', { class: 'sheet-text', text: 'Il sortira de la boîte de réception et restera rangé dans ce libellé Gmail.' }),
+          opts.map(c => h('button', { class: 'sheet-btn', type: 'button', onclick: () => done(c) }, c.emo + ' ' + c.name)),
+          h('button', { class: 'sheet-btn danger', type: 'button', onclick: () => done(null) }, 'Annuler')));
+      document.body.append(box);
+    });
+  }
+  async function actDone(row) {
+    // « Traité » : retire le drapeau, marque comme lu et sort le mail de la boîte de réception.
+    // Il reste rangé dans sa catégorie (libellé Gmail Tri/…), comme un « Déplacer vers » dans Gmail.
+    const labels = (row.meta && row.meta.labels) || [];
+    let cat = CATS.find(c => !c.deletable && lid(c.label) && labels.includes(lid(c.label)));
+    if (!cat) { cat = await pickCategory('Ranger ce mail dans…'); if (!cat) return; }
+    const legacy = lid('Tri/Infos');
     deferAction({
-      hide: [row.threadId], label: 'Marqué comme traité',
-      commit: async () => { await threadModify([row.threadId], [], [lid(FLAG.todo)]); dropRows(data.todos, [row.threadId]); }
+      hide: [row.threadId], label: 'Traité · rangé dans ' + cat.name,
+      commit: async () => {
+        await threadModify([row.threadId], [lid(cat.label)], [lid(FLAG.todo), 'INBOX', 'UNREAD', legacy].filter(Boolean));
+        dropRows(data.todos, [row.threadId]); delete data.lists[cat.key];
+      }
     });
   }
   async function actMove(from, to, row) {
@@ -755,7 +777,7 @@
     else if (!todos.length) nodes.push(emptyCard('Rien à traiter 🎉'));
     else {
       nodes.push(h('div', { class: 'card list' }, todos.map(r => mailRow(r, { swipe: { kind: 'ok', label: 'Traité ✓', run: () => actDone(r) }, ctx: { done: true } }))));
-      nodes.push(h('p', { class: 'hint', text: 'Glisse un mail vers la gauche quand c’est traité.' }));
+      nodes.push(h('p', { class: 'hint', text: 'Glisse un mail vers la gauche quand c’est traité : il sort de la boîte de réception et reste rangé dans son libellé Gmail.' }));
     }
 
     // Catégories
@@ -913,7 +935,7 @@
       const j = await api('/messages/' + encodeURIComponent(row.msgId), { cost: 60, query: { format: 'full', fields: 'id,threadId,internalDate,labelIds,payload' } });
       if (ui.reader !== token) return;
       const hd = headerMap(j); const f = parseFrom(hd.from);
-      const m = row.meta || { id: row.msgId, threadId: j.threadId, subject: dec2047(hd.subject || '(sans objet)').slice(0, 200), from: f.name, email: f.email, when: +j.internalDate || 0, unread: (j.labelIds || []).includes('UNREAD') };
+      const m = row.meta || { id: row.msgId, threadId: j.threadId, subject: dec2047(hd.subject || '(sans objet)').slice(0, 200), from: f.name, email: f.email, when: +j.internalDate || 0, unread: (j.labelIds || []).includes('UNREAD'), labels: (j.labelIds || []).filter(x => typeof x === 'string').slice(0, 50) };
       if (!row.meta) row.meta = m;
       const b = bodyParts(j.payload);
       const segs = b.html ? htmlSegments(b.html) : textSegments(b.plain);
