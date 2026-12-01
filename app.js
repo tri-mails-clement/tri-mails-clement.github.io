@@ -11,7 +11,7 @@
   const API = 'https://gmail.googleapis.com/gmail/v1/users/me';
   const SCOPE = 'https://www.googleapis.com/auth/gmail.modify';
   const AUTH_URL = 'https://accounts.google.com/o/oauth2/v2/auth';
-  const VERSION = 'v2.5';
+  const VERSION = 'v2.6';
   // Relais de notifications (Cloudflare Worker) : seule adresse autorisée en plus de Google.
   const RELAY = (() => { try { const u = new URL(String(CFG.relay || '')); return u.protocol === 'https:' && !u.username && !u.password && !u.port && /^[a-z0-9-]+\.[a-z0-9-]+\.workers\.dev$/.test(u.hostname) ? u.origin : ''; } catch (e) { return ''; } })();
 
@@ -414,10 +414,13 @@
   }
 
   // Fil de mails : une ligne par conversation (le mail le plus récent), métadonnées seulement.
-  function newFeed(labelIds, q) { return { labelIds: labelIds.filter(Boolean), q: q || '', rows: [], byThread: new Map(), token: '', done: false, loaded: false, loading: false, sel: new Set(), selecting: false, blocked: false }; }
+  function newFeed(labelIds, q, safeQ) { return { labelIds: labelIds.filter(Boolean), q: q || '', safeQ: safeQ || '', safe: null, rows: [], byThread: new Map(), token: '', done: false, loaded: false, loading: false, sel: new Set(), selecting: false, blocked: false }; }
   async function feedMore(f, n) {
     if (f.loading || f.blocked) return; f.loading = true;
     try {
+      // Catégories supprimables : on liste aussi les mails qui passent le filet de sécurité.
+      // Les autres restent affichés, mais verrouillés (jamais supprimables depuis la liste).
+      if (f.safeQ && !f.safe) f.safe = new Set((await listIds(f.safeQ, 5000, f.labelIds)).map(m => m.id));
       const j = await api('/messages', { cost: 5, query: Object.assign({ maxResults: n || 30, fields: 'messages(id,threadId),nextPageToken' }, f.q ? { q: f.q } : {}, f.labelIds.length ? { labelIds: f.labelIds } : {}, f.token ? { pageToken: f.token } : {}) });
       const fresh = [];
       for (const m of j.messages || []) {
@@ -431,6 +434,7 @@
       f.token = j.nextPageToken || ''; f.done = !f.token; f.loaded = true;
     } finally { f.loading = false; }
   }
+  const safeIdsOf = (f, r) => f && f.safe ? r.msgIds.filter(id => f.safe.has(id)) : [];
   const visibleRows = f => f ? f.rows.filter(r => r.meta && !r.gone && !ui.hidden.has(r.threadId)) : [];
   function dropRows(f, threadIds) { if (!f) return; const s = new Set(threadIds); f.rows = f.rows.filter(r => !s.has(r.threadId)); for (const t of s) f.byThread.delete(t); for (const t of s) f.sel.delete(t); }
 
@@ -484,9 +488,8 @@
   function catFeed(c, reset) {
     if (!reset && data.lists[c.key]) return data.lists[c.key];
     if (!lid(c.label)) { const b = newFeed([], ''); b.blocked = true; b.loaded = true; b.done = true; return (data.lists[c.key] = b); }
-    const uq = cleanQuery(ui.catQ[c.key]);
-    const q = [uq ? '(' + uq + ')' : '', c.deletable ? SAFE : ''].filter(Boolean).join(' ');
-    return (data.lists[c.key] = newFeed([lid(c.label)], q));
+    const uq = cleanQuery(ui.catQ[c.key]); const uqq = uq ? '(' + uq + ')' : '';
+    return (data.lists[c.key] = newFeed([lid(c.label)], uqq, c.deletable ? [uqq, SAFE].filter(Boolean).join(' ') : ''));
   }
 
   /* ------------------------------------------------------------------ */
@@ -607,12 +610,23 @@
       commit: async () => { await threadModify([row.threadId], [], [lid(FLAG.todo)]); dropRows(data.todos, [row.threadId]); }
     });
   }
+  async function actMove(from, to, row) {
+    const f = data.lists[from.key];
+    try {
+      await threadModify([row.threadId], [lid(to.label)], [lid(from.label)]);
+      dropRows(f, [row.threadId]); delete data.lists[to.key];
+      if (data.counts[from.key]) data.counts[from.key]--; if (data.counts[to.key] != null) data.counts[to.key]++;
+      toast('Déplacé dans ' + to.name + '.'); saveCache();
+    } catch (e) { if (!(e instanceof AuthPending)) toast(errText(e)); }
+    render();
+  }
   function actTrash(c, row) {
     const f = data.lists[c.key];
     deferAction({
       hide: [row.threadId], label: 'Mis à la corbeille',
       commit: async () => {
-        const r = await trashIds(row.msgIds, { labelIds: [lid(c.label)], q: '' });
+        const ids = safeIdsOf(f, row); if (!ids.length) { toast('Mail protégé : il ne peut pas être supprimé ici.'); return; }
+        const r = await trashIds(ids, { labelIds: [lid(c.label)], q: '' });
         dropRows(f, [row.threadId]); dropRows(data.search && data.search.feed, [row.threadId]);
         if (data.counts[c.key]) data.counts[c.key]--;
         if (data.pubs && r.ok) data.pubs.n = Math.max(0, data.pubs.n - r.ok);
@@ -667,11 +681,12 @@
   /* Ligne de mail, avec glissement vers la gauche pour l'action principale */
   function mailRow(row, o) {
     const m = row.meta; const opt = o || {};
+    if (opt.locked) { opt.selecting = false; opt.swipe = null; }
     const lead = opt.selecting
       ? h('button', { class: 'check' + (opt.selected ? ' on' : ''), type: 'button', 'aria-pressed': opt.selected ? 'true' : 'false', 'aria-label': 'Sélectionner', onclick: opt.onToggle }, opt.selected ? icon('check') : null)
       : avatar(m);
     const body = h('button', { class: 'mbody', type: 'button', onclick: opt.selecting ? opt.onToggle : () => openReader(row, opt.ctx || {}) },
-      h('span', { class: 'mtop' }, h('span', { class: 'mfrom', text: m.from }), h('span', { class: 'mwhen', text: whenFmt(m.when) })),
+      h('span', { class: 'mtop' }, h('span', { class: 'mfrom', text: m.from }), h('span', { class: 'mwhen', text: (opt.locked ? '🔒 ' : '') + whenFmt(m.when) })),
       h('span', { class: 'msubj', text: m.subject }));
     const fg = h('div', { class: 'srow-fg' + (m.unread ? ' unread' : '') }, lead, body);
     const wrap = h('div', { class: 'srow item' }, opt.swipe && !opt.selecting ? h('div', { class: 'srow-bg ' + opt.swipe.kind, 'aria-hidden': 'true', text: opt.swipe.label }) : null, fg);
@@ -800,20 +815,23 @@
     if (!f || !f.loaded) { nodes.push(h('div', { class: 'spacer' }), emptyCard('Chargement…')); return mount(...nodes); }
     const rows = visibleRows(f);
     if (c.deletable) {
-      nodes.push(h('div', { class: 'toolbar' }, h('span', { text: rows.length ? fmt(rows.length) + (f.done ? '' : '+') + ' affichés' : '' }),
+      const nl = rows.filter(r => !safeIdsOf(f, r).length).length;
+      nodes.push(h('div', { class: 'toolbar' }, h('span', { text: rows.length ? fmt(rows.length) + (f.done ? '' : '+') + ' mails' + (nl ? ' · ' + fmt(nl) + ' protégé' + (nl > 1 ? 's' : '') + ' 🔒' : '') : '' }),
         rows.length ? h('button', { class: 'link', type: 'button', disabled: view.busy, onclick: () => { f.selecting = !f.selecting; f.sel.clear(); render(); } }, f.selecting ? 'Terminer' : 'Sélectionner') : null));
     } else nodes.push(h('div', { class: 'toolbar' }, h('span', { text: rows.length ? fmt(rows.length) + (f.done ? '' : '+') + ' mails' : '' })));
     const list = rows.map(r => {
       if (!c.deletable) return mailRow(r, {});
+      if (!safeIdsOf(f, r).length) return mailRow(r, { locked: true, ctx: { cat: c, locked: true } });
       const on = f.sel.has(r.threadId);
       return mailRow(r, { selecting: f.selecting, selected: on, onToggle: () => { on ? f.sel.delete(r.threadId) : f.sel.add(r.threadId); render(); }, swipe: { kind: 'del', label: 'Corbeille', run: () => actTrash(c, r) }, ctx: { cat: c } });
     });
+    const nLocked = c.deletable ? rows.filter(r => !safeIdsOf(f, r).length).length : 0;
     nodes.push(rows.length || !f.done
       ? h('div', { class: 'card list' }, list.length ? list : h('div', { class: 'empty', text: 'Rien de plus ici.' }),
         !f.done ? h('button', { class: 'more', type: 'button', disabled: f.loading, onclick: () => { guard(() => feedMore(f, 20)); render(); } }, f.loading ? 'Chargement…' : 'Afficher plus') : null)
       : emptyCard(c.deletable ? 'Aucune pub à supprimer 🎉' : 'Rien ici pour l’instant.'));
     if (c.deletable) {
-      if (rows.length && !f.selecting) nodes.push(h('p', { class: 'hint', text: 'Glisse un mail vers la gauche pour le mettre à la corbeille (tu peux annuler).' }));
+      if (rows.length && !f.selecting) nodes.push(h('p', { class: 'hint', text: 'Glisse un mail vers la gauche pour le mettre à la corbeille (tu peux annuler).' + (nLocked ? ' 🔒 = protégé, jamais supprimé. Ouvre un mail pour le déplacer vers ' + (c.key === 'pubs' ? 'Promotions' : 'Pubs') + '.' : ' Ouvre un mail pour le déplacer vers ' + (c.key === 'pubs' ? 'Promotions' : 'Pubs') + '.') }));
       const bulk = c.key === 'pubs'
         ? h('button', { class: 'btn danger', type: 'button', disabled: view.busy, onclick: () => bulkDelete(c, '', 'toutes les pubs') }, 'Supprimer toutes les pubs')
         : h('button', { class: 'btn danger', type: 'button', disabled: view.busy, onclick: () => bulkDelete(c, 'older_than:30d', 'les promos de plus d’un mois') }, 'Supprimer les promos de plus d’un mois');
@@ -824,15 +842,15 @@
         const n = f.sel.size;
         nodes.push(h('div', { class: 'spacer' }), h('div', { class: 'selbar' }, h('span', { class: 'lbl', text: plural(n, 'mail') + ' sélectionné' + (n > 1 ? 's' : '') }),
           h('div', { class: 'btns' },
-            h('button', { class: 'btn', type: 'button', disabled: view.busy, onclick: () => { const all = rows.every(r => f.sel.has(r.threadId)); if (all) f.sel.clear(); else rows.forEach(r => f.sel.add(r.threadId)); render(); } }, 'Tout'),
+            h('button', { class: 'btn', type: 'button', disabled: view.busy, onclick: () => { const ok = rows.filter(r => safeIdsOf(f, r).length); const all = ok.every(r => f.sel.has(r.threadId)); if (all) f.sel.clear(); else ok.forEach(r => f.sel.add(r.threadId)); render(); } }, 'Tout'),
             h('button', { class: 'btn danger', type: 'button', disabled: view.busy, onclick: () => deleteSelected(c) }, 'Corbeille'))));
       }
     }
     mount(...nodes);
   }
   async function deleteSelected(c) {
-    const f = data.lists[c.key]; const rows = f.rows.filter(r => f.sel.has(r.threadId)); if (!rows.length) return;
-    const ids = rows.flatMap(r => r.msgIds);
+    const f = data.lists[c.key]; const rows = f.rows.filter(r => f.sel.has(r.threadId) && safeIdsOf(f, r).length); if (!rows.length) return;
+    const ids = rows.flatMap(r => safeIdsOf(f, r));
     if (!(await confirmSheet('Mettre ' + plural(rows.length, 'mail') + ' à la corbeille ?', 'Récupérables 30 jours dans la corbeille Gmail. Les mails protégés (billets, commandes, importants…) sont ignorés.', 'Mettre à la corbeille'))) return;
     if (!ensureTime(3)) return;
     await runTrash(c, ids, rows.map(r => r.threadId));
@@ -877,7 +895,10 @@
     const draw = (m, bodyNode, extra) => {
       const acts = [h('button', { class: 'btn primary', type: 'button', onclick: () => openGmail(row.threadId) }, icon('mail'), 'Ouvrir l’appli Gmail')];
       if (ctx.done) acts.push(h('button', { class: 'btn', type: 'button', onclick: () => { closeReader(); actDone(row); } }, icon('check'), 'Traité'));
-      if (ctx.cat) acts.push(h('button', { class: 'btn danger', type: 'button', onclick: () => { closeReader(); actTrash(ctx.cat, row); } }, icon('trash'), 'Corbeille'));
+      if (ctx.cat && !ctx.locked) acts.push(h('button', { class: 'btn danger', type: 'button', onclick: () => { closeReader(); actTrash(ctx.cat, row); } }, icon('trash'), 'Corbeille'));
+      const other = ctx.cat && CATS.find(x => x.key === (ctx.cat.key === 'pubs' ? 'promos' : ctx.cat.key === 'promos' ? 'pubs' : ''));
+      if (other && lid(other.label)) acts.push(h('button', { class: 'btn', type: 'button', onclick: () => { closeReader(); actMove(ctx.cat, other, row); } }, '→ ' + other.name));
+      if (ctx.locked) acts.push(h('span', { class: 'lockinfo', text: '🔒 Protégé : jamais supprimé (pièce jointe, étoile, important, ou mot comme « commande » ou « billet »).' }));
       R.replaceChildren(h('div', { class: 'in' },
         h('div', { class: 'top' }, h('button', { class: 'back dark', type: 'button', onclick: () => { closeReader(); render(); } }, icon('back'), 'Retour')),
         h('h1', { text: m ? m.subject : '…' }),
