@@ -6,11 +6,11 @@
 
 const APP_ORIGIN = 'https://tri-mails-clement.github.io';
 const VAPID_SUB = 'https://tri-mails-clement.github.io/';
-// Empreintes SHA-256 (les secrets eux-mêmes ne sont pas ici) :
-// - clé d'envoi de la tâche planifiée Claude (envoyer une notification, mettre à jour les trains) ;
-// - code d'activation personnel de Clément (inscrire un nouvel iPhone). La tâche planifiée ne le connaît pas.
+// Empreinte SHA-256 de la clé d'envoi de la tâche planifiée Claude (la clé elle-même n'est pas ici).
 const SEND_KEY_SHA256 = '1a7eafb9aa2abcf4b208da1b892794b56675657432d4b3dea3ab7fe8cb28a6d2';
-const ENROLL_SHA256 = 'f291e0b9776f929a9c469eb6e6b4b19d94ba7d5e6de3986b02256a27f9ac2dc3';
+// Le code d'activation (inscrire un nouvel iPhone) est choisi par Clément et enregistré comme secret Cloudflare
+// sous le nom ENROLL_CODE : il n'est ni dans ce code, ni dans la conversation, ni connu de la tâche planifiée.
+const normCode = c => String(c || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 64);
 // Seuls les vrais services de notification sont joignables (empêche d'utiliser le relais pour appeler n'importe quel site).
 const PUSH_HOSTS = [/^web\.push\.apple\.com$/, /^fcm\.googleapis\.com$/, /^updates\.push\.services\.mozilla\.com$/, /^[a-z0-9-]+\.notify\.windows\.com$/];
 const REMIND_HOURS = [3, 1];
@@ -97,9 +97,11 @@ async function route(req, env, logs) {
     const dev = await env.SUBS.get('device', 'json');
     if (!(dev && sameHex(keyHash, dev.keyHash))) {
       // Nouvel appareil (ou aucun) : le code d'activation personnel est TOUJOURS exigé.
-      const code = str(b.code, 40).toUpperCase().replace(/[^A-Z0-9]/g, '');
+      const ref = normCode(env.ENROLL_CODE);
+      if (ref.length < 10) throw new HttpError(503, 'enroll_not_configured');
+      const code = normCode(str(b.code, 100));
       if (!code) throw new HttpError(409, 'need_code');
-      if (!sameHex(await sha256hex(code), ENROLL_SHA256)) throw new HttpError(403, 'bad_code');
+      if (!sameHex(await sha256hex(code), await sha256hex(ref))) throw new HttpError(403, 'bad_code');
     }
     const sub = await checkSubscription(b.subscription);
     const v = await vapid(env);
