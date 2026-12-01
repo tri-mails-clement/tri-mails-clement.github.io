@@ -11,7 +11,7 @@
   const API = 'https://gmail.googleapis.com/gmail/v1/users/me';
   const SCOPE = 'https://www.googleapis.com/auth/gmail.modify';
   const AUTH_URL = 'https://accounts.google.com/o/oauth2/v2/auth';
-  const VERSION = 'v2.3';
+  const VERSION = 'v2.4';
   // Relais de notifications (Cloudflare Worker) : seule adresse autorisée en plus de Google.
   const RELAY = (() => { try { const u = new URL(String(CFG.relay || '')); return u.protocol === 'https:' && !u.username && !u.password && !u.port && /^[a-z0-9-]+\.[a-z0-9-]+\.workers\.dev$/.test(u.hostname) ? u.origin : ''; } catch (e) { return ''; } })();
 
@@ -1104,7 +1104,7 @@
       if (!dk) { dk = bytesB64u(crypto.getRandomValues(new Uint8Array(32))); store.set('devkey', dk); } // gardée avant l'envoi : pas de blocage si la réponse se perd
       const c = String(code || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 64);
       await relayCall('/register', { body: { subscription: sub.toJSON(), deviceKey: dk, publicKey: cfg.publicKey, code: c || undefined } });
-      store.set('push', true); pushUi.needCode = false;
+      store.set('push', true); pushUi.needCode = false; pushUi.draft = '';
       pushUi.msg = 'Notifications activées ✓ Appuie sur « Tester » pour vérifier.';
     } catch (e) {
       if (e.code === 'need_code') { pushUi.needCode = true; pushUi.msg = 'Entre ton code d’activation (celui enregistré chez Cloudflare sous le nom ENROLL_CODE).'; }
@@ -1143,8 +1143,8 @@
         ? h('button', { class: 'btn', type: 'button', disabled: pushUi.busy, onclick: pushTest }, 'Tester')
         : askCode ? null : h('button', { class: 'btn primary', type: 'button', disabled: pushUi.busy, onclick: () => pushOn('') }, 'Activer')) : null)];
     if (askCode && pushSupported() && perm !== 'denied') {
-      const input = h('input', { class: 'code', type: 'text', autocapitalize: 'none', autocomplete: 'off', autocorrect: 'off', spellcheck: 'false', maxlength: '100', placeholder: 'Code d’activation', 'aria-label': 'Code d’activation' });
-      items.push(h('form', { class: 'item', onsubmit: e => { e.preventDefault(); const c = String(input.value || '').trim(); if (c.replace(/[^A-Za-z0-9]/g, '').length >= 10) pushOn(c); else { pushUi.msg = 'Entre le code que tu as enregistré chez Cloudflare (ENROLL_CODE).'; render(); } } }, input, h('button', { class: 'btn primary', type: 'submit', disabled: pushUi.busy }, 'Activer')));
+      const input = h('input', { class: 'code', type: 'text', autocapitalize: 'none', autocomplete: 'off', autocorrect: 'off', spellcheck: 'false', maxlength: '100', placeholder: 'Code d’activation', 'aria-label': 'Code d’activation', value: pushUi.draft || '', oninput: e => { pushUi.draft = e.target.value; } });
+      items.push(h('form', { class: 'item', onsubmit: e => { e.preventDefault(); const c = String(input.value || '').trim(); if (c.replace(/[^A-Za-z0-9]/g, '').length >= 10) pushOn(c); else { pushUi.msg = c ? 'Code trop court : il faut au moins 10 lettres ou chiffres (les espaces et symboles ne comptent pas).' : 'Tape d’abord ton code dans le champ, puis appuie sur Activer.'; render(); } } }, input, h('button', { class: 'btn primary', type: 'submit', disabled: pushUi.busy }, 'Activer')));
     }
     if (on) items.push(h('div', { class: 'item' }, h('div', null, h('b', { text: 'Désactiver' }), h('small', { text: 'Plus aucune notification sur cet iPhone' })),
       h('button', { class: 'btn', type: 'button', disabled: pushUi.busy, onclick: async () => { pushUi.busy = true; render(); try { await pushOff(); pushUi.msg = 'Notifications désactivées.'; } catch (e) { pushUi.msg = 'Relais injoignable : réessaie.'; } pushUi.busy = false; render(); } }, 'Désactiver')));
