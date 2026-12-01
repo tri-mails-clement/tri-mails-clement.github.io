@@ -8,8 +8,10 @@ self.addEventListener('push', e => {
   let d = {};
   try { d = e.data ? e.data.json() : {}; } catch (err) { d = {}; }
   const s = (v, n) => (typeof v === 'string' ? v.slice(0, n) : '');
-  const title = s(d.title, 120) || 'Tri des mails';
-  const opts = { body: s(d.body, 400), icon: 'icons/icon-192.png', badge: 'icons/icon-192.png', data: {} };
+  // iOS affiche déjà le nom de l'appli : un titre « Tri des mails » ferait doublon, on met alors le texte en titre.
+  let title = s(d.title, 120).trim(), body = s(d.body, 400);
+  if (!title || /^tri( des mails)?$/i.test(title)) { title = body || 'Nouvelle notification'; body = ''; }
+  const opts = { body: body, icon: 'icons/icon-192.png', badge: 'icons/icon-192.png', data: {} };
   const tag = s(d.tag, 64); if (tag) opts.tag = tag;
   const jobs = [self.registration.showNotification(title, opts)];
   const nav = self.navigator;
