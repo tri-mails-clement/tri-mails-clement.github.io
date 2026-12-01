@@ -6,8 +6,8 @@
 <meta name="referrer" content="no-referrer">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="color-scheme" content="light dark">
-<meta name="theme-color" content="#f2f2f7" media="(prefers-color-scheme: light)">
-<meta name="theme-color" content="#000000" media="(prefers-color-scheme: dark)">
+<meta name="theme-color" content="#f3f4fa" media="(prefers-color-scheme: light)">
+<meta name="theme-color" content="#0d0e14" media="(prefers-color-scheme: dark)">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-status-bar-style" content="default">
@@ -16,17 +16,19 @@
 <link rel="manifest" href="manifest.webmanifest">
 <link rel="apple-touch-icon" href="icons/icon-180.png">
 <link rel="icon" type="image/png" href="icons/icon-192.png">
-<link rel="stylesheet" href="styles.css">
+<link rel="stylesheet" href="styles.css?v=2.0">
 </head>
 <body>
-<div id="app" class="app" aria-live="polite">
+<div id="ptr" class="ptr" aria-hidden="true"><span class="ptr-dot"></span></div>
+<main id="app" class="app" aria-live="polite">
   <div class="boot">Chargement…</div>
-</div>
+</main>
 <nav id="tabs" class="tabs" hidden aria-label="Navigation">
-  <button type="button" data-tab="home" class="on"><span class="ti" data-icon="tray"></span><span>Accueil</span></button>
+  <button type="button" data-tab="home" class="on"><span class="ti" data-icon="home"></span><span>Accueil</span></button>
   <button type="button" data-tab="clean"><span class="ti" data-icon="broom"></span><span>Nettoyer</span></button>
   <button type="button" data-tab="settings"><span class="ti" data-icon="gear"></span><span>Réglages</span></button>
 </nav>
+<section id="reader" class="reader" hidden role="dialog" aria-modal="true" aria-label="Lecture du mail"></section>
 <div id="sheet" class="sheet" hidden role="dialog" aria-modal="true" aria-labelledby="sheetTitle">
   <div class="sheet-card">
     <p id="sheetTitle" class="sheet-title"></p>
@@ -35,8 +37,8 @@
     <button type="button" id="sheetNo" class="sheet-btn">Annuler</button>
   </div>
 </div>
-<div id="toast" class="toast" hidden role="status"></div>
-<script src="config.js"></script>
-<script src="app.js"></script>
+<div id="toast" class="toast" hidden role="status"><span id="toastText"></span><button type="button" id="toastBtn" hidden></button></div>
+<script src="config.js?v=2.0"></script>
+<script src="app.js?v=2.0"></script>
 </body>
 </html>

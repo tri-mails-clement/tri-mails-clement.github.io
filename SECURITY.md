@@ -23,15 +23,17 @@ L'accès à la boîte Gmail. C'est la clé de tous les autres comptes (réinitia
 | Détournement de la connexion (CSRF / injection de jeton) | Paramètre `state` aléatoire (128 bits) vérifié au retour de Google. Le jeton est contrôlé auprès de Google (`tokeninfo`) : il doit avoir été émis pour CET identifiant client, avec le bon droit d'accès. |
 | Appli affichée dans un cadre (clickjacking) | L'appli refuse de démarrer si elle est dans une iframe. |
 | Injection d'en-têtes dans les mails de désabonnement | Adresse validée par une expression stricte. Retours à la ligne supprimés de l'objet et du corps, longueur limitée. |
-| Suppression par erreur | Aucune suppression automatique. Chaque suppression demande une confirmation et passe par la corbeille (30 jours). Un filet de sécurité exclut toujours les billets, réservations, commandes, colis, factures, paiements, mails avec pièce jointe, étoile ou marqués « importants » par Gmail, et toutes les catégories non publicitaires. |
-| Conversation mixte (un billet et une pub dans le même fil) | La suppression se fait **mail par mail**, jamais par conversation entière. Chaque mail candidat est revérifié par l'appli juste avant la corbeille, à partir de ses étiquettes réelles (étoile, important, catégories protégées), sans dépendre de la recherche Gmail. |
+| Suppression par erreur | Aucune suppression automatique. Chaque suppression vient d'un geste explicite : glissement sur un mail (avec « Annuler » pendant 4 secondes, rien ne part vers Gmail avant), ou confirmation pour une sélection ou un nettoyage groupé. Tout passe par la corbeille (30 jours), jamais de suppression définitive. Un filet de sécurité exclut toujours les billets, réservations, commandes, colis, factures, paiements, mails avec pièce jointe, étoile ou marqués « importants » par Gmail, et toutes les catégories non publicitaires. |
+| Conversation mixte (un billet et une pub dans le même fil) | La suppression se fait **mail par mail**, jamais par conversation entière. Juste avant la corbeille, l'appli relit l'état réel de Gmail : le mail doit être **toujours** dans la catégorie visée (un mail reclassé entre-temps, par exemple de Pubs vers Commandes, est gardé), et ne porter aucune étiquette protégée, contrôlée par **identifiant d'étiquette** et pas par recherche texte : étoile, important, principale, notifications, envoyés, brouillons, toutes les catégories non publicitaires **et toutes tes étiquettes perso**. Pour 3 mails ou moins, chaque mail est relu un par un. Si une liste est trop longue pour être complète, rien n'est supprimé. |
 | Étiquettes posées par l'IA de tri (qui lit des mails potentiellement piégés) | Elles sont traitées comme non fiables : une étiquette « Pubs » ne suffit jamais à supprimer un mail. Le filet de sécurité ci-dessus s'applique toujours. |
 | Désabonnement détourné (faire envoyer un mail arbitraire depuis ton Gmail) | Le mail part seulement vers une adresse du même domaine que l'expéditeur, avec un texte fixe (« unsubscribe »). Les adresses de destination sont affichées avant l'envoi. Sinon, un lien s'affiche avec le nom du site visible. |
 | Mail piégé qui bloque l'appli (ReDoS) | La lecture des mails de train est limitée à 20 000 caractères, avec des expressions bornées. Testé : moins de 20 ms sur des mails piégés de plus de 1 Mo. |
+| Lecture d'un mail dans l'appli | Le HTML du mail est analysé dans un document inerte (`DOMParser`) : aucun script exécuté, aucune image ni ressource chargée (les balises d'image et les attributs d'événement sont neutralisés avant l'analyse). Seuls le texte et les liens `https://` sont repris, réaffichés avec `textContent`, avec le nom du site à côté de chaque lien. Lecture bornée (600 Ko analysés, 60 000 caractères affichés, parcours sans récursion ; au-delà de 12 000 balises, lecture en texte simple). Pire cas mesuré sur des mails piégés : moins de 0,3 s. |
+| Limite de requêtes Gmail (6 000 unités par minute) | L'appli compte le coût de chaque appel et se limite à environ 5 400 unités par minute. En cas de refus de Google, elle ralentit et réessaie (sauf l'envoi d'un mail, jamais renvoyé). |
 | Autre site sur la même origine | L'appli est hébergée sur une organisation GitHub dédiée, qui ne contient rien d'autre. Aucune autre page ne partage son origine, donc aucune ne peut lire son stockage ni intercepter la connexion Google. |
 | Droits excessifs | Un seul droit : `gmail.modify` (lire, ranger, mettre à la corbeille, envoyer). Pas de suppression définitive possible. |
-| Données laissées sur le téléphone | Seuls l'adresse mail (pour pré-remplir la connexion), la liste des expéditeurs « gardés » et l'état des désabonnements sont stockés. Le contenu des mails ne l'est jamais. Tout est effacé à la déconnexion. |
-| Déconnexion | Le jeton est révoqué auprès de Google. L'accès peut aussi être retiré à tout moment sur myaccount.google.com/connections. |
+| Données laissées sur le téléphone | Seuls l'adresse mail (pour pré-remplir la connexion), la liste des expéditeurs « gardés », l'état des désabonnements (sans les liens, souvent personnels), les compteurs affichés à l'accueil et l'état du limiteur de requêtes sont stockés. Le contenu des mails ne l'est jamais. Tout est effacé à la déconnexion. |
+| Déconnexion | Le jeton est révoqué auprès de Google, et toute opération en cours est stoppée (aucune requête ni reconnexion après la déconnexion). L'accès peut aussi être retiré à tout moment sur myaccount.google.com/connections. |
 
 ## Limites connues
 
@@ -41,7 +43,8 @@ L'accès à la boîte Gmail. C'est la clé de tous les autres comptes (réinitia
 
 ## Vérifications faites avant mise en ligne
 
-- Tests automatisés dans un navigateur réel, avec un Gmail simulé contenant des mails piégés (balises `<script>`, `onerror`, liens `javascript:`, injection d'en-têtes `Bcc`) : aucune exécution, aucune violation CSP, aucune requête vers un domaine non autorisé.
+- Tests automatisés dans un navigateur réel, avec un Gmail simulé contenant des mails piégés (balises `<script>`, `onerror`, `<iframe>`, redirection `meta refresh`, image de pistage, liens `javascript:` et relatifs, texte caché, injection d'en-têtes `Bcc`) : aucune exécution, aucune violation CSP, aucune requête vers un domaine non autorisé.
+- v2 : mails protégés glissés dans les pubs (étoile, important, notifications, billet, commande) alors que la recherche simulée ignore les exclusions : tous gardés. Erreur de quota simulée : l'appli attend et réessaie. Repli testé si Google refuse la mise à la corbeille groupée.
 - Aucune trace du jeton dans l'URL ni dans le stockage du navigateur après connexion, et stockage vide après déconnexion.
 - Relecture complète du code par un relecteur indépendant. Les 6 points relevés (2 élevés, 1 moyen, 3 faibles) ont tous été corrigés puis retestés :
   - suppression par mail au lieu de par conversation ;
@@ -50,3 +53,12 @@ L'accès à la boîte Gmail. C'est la clé de tous les autres comptes (réinitia
   - lecture bornée des mails ;
   - onglets Réseaux sociaux et Forums retirés du nettoyage ;
   - nom du site affiché sur les liens.
+
+### Relecture indépendante de la v2 (déc. 2026)
+
+Nouvelle relecture complète par un relecteur indépendant après la refonte (lecture des mails dans l'appli, glisser pour supprimer, limiteur de requêtes). Points relevés, tous corrigés puis retestés :
+
+- **Élevé** : un mail reclassé hors de Pubs (par exemple vers Commandes) entre l'affichage de la liste et la suppression aurait pu partir à la corbeille. Désormais chaque mail doit être encore dans la catégorie au moment de la suppression. Test ajouté.
+- **Moyen** : un mail piégé avec des liens imbriqués pouvait figer la lecture plusieurs secondes. Lecture désormais bornée (test : moins de 0,3 s).
+- **Faibles** : déconnexion qui stoppe tout, étiquettes reconnues quelle que soit leur écriture (accents, majuscules), étiquettes perso protectrices, guillemets retirés de la recherche, liens de désabonnement non enregistrés, liste des messageries grand public complétée.
+- Points vérifiés sans problème : injection de code (XSS), politique CSP, connexion Google, désabonnement, limiteur de requêtes, liens.
