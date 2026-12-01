@@ -14,6 +14,7 @@ Sur GitHub Pages, tous les sites d'un même compte partagent la même origine (`
 1. Crée une organisation GitHub gratuite qui ne servira qu'à ça (github.com/organizations/plan → Free), par exemple `tri-mails-clement`.
 2. Dans cette organisation, crée un dépôt **public** nommé exactement `tri-mails-clement.github.io` (le nom de l'organisation suivi de `.github.io`).
 3. L'appli sera en ligne sur `https://tri-mails-clement.github.io/`.
+4. N'active **jamais** GitHub Pages sur un autre dépôt de cette organisation : il partagerait l'origine de l'appli.
 
 ### 1. Autoriser l'appli côté Google (une seule fois, environ 10 min)
 

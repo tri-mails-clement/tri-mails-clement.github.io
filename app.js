@@ -158,7 +158,7 @@
     }
     return out;
   }
-  const clean = s => stripStyles(String(s || '').slice(0, 20000)).replace(/\[[^\]\n]{0,300}\]\([^)\s]{0,1000}\)/g, ' ').replace(/<[^<>]{0,2000}>/g, ' ').replace(/&nbsp;|&#160;/g, ' ').replace(/&amp;/g, '&').replace(/[|*]/g, ' ').replace(/\s+/g, ' ').trim();
+  const clean = s => stripStyles(String(s || '').slice(0, 300000)).replace(/\[[^\]\n]{0,300}\]\([^)\s]{0,1000}\)/g, ' ').replace(/<[^<>]{0,2000}>/g, ' ').replace(/&nbsp;|&#160;/g, ' ').replace(/&amp;/g, '&').replace(/[|*]/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 20000);
   function parseTrain(subject, body) {
     const t = clean(body), s = String(subject || ''), r = {}; let m;
     m = t.match(/R[ée]f[ée]rence(?: Dossier Voyage)?\s*:?\s*([A-Z0-9]{6})\b/) || s.match(/r[ée]servation\s+([A-Z0-9]{6})\b/i); if (m) r.ref = m[1].toUpperCase();
@@ -384,11 +384,13 @@
   }
   function b64urlUtf8(str) { const bytes = new TextEncoder().encode(str); let bin = ''; for (const b of bytes) bin += String.fromCharCode(b); return btoa(bin).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, ''); }
   function encHeader(s) { if (/^[\x20-\x7e]*$/.test(s)) return s; const bytes = new TextEncoder().encode(s); let bin = ''; for (const b of bytes) bin += String.fromCharCode(b); return '=?UTF-8?B?' + btoa(bin) + '?='; }
-  function baseDomain(email) {
-    const p = String(email || '').split('@').pop().toLowerCase().split('.').filter(Boolean);
-    if (p.length >= 3 && p[p.length - 1].length === 2 && /^(co|com|org|gouv|ac|net)$/.test(p[p.length - 2])) return p.slice(-3).join('.');
+  function baseDomain(emailOrHost) {
+    const p = String(emailOrHost || '').split('@').pop().toLowerCase().split('.').filter(Boolean);
+    if (p.length >= 3 && p[p.length - 1].length === 2 && /^(co|com|org|gouv|ac|net|asso|nom|edu|gov|ne|or)$/.test(p[p.length - 2])) return p.slice(-3).join('.');
     return p.slice(-2).join('.');
   }
+  // Messageries grand public : n'importe qui peut y créer une adresse, donc jamais de désabonnement automatique vers elles.
+  const CONSUMER = /^(gmail\.com|googlemail\.com|outlook\.[a-z.]+|hotmail\.[a-z.]+|live\.[a-z.]+|msn\.com|yahoo\.[a-z.]+|ymail\.com|icloud\.com|me\.com|mac\.com|aol\.[a-z.]+|gmx\.[a-z.]+|proton\.me|protonmail\.[a-z.]+|pm\.me|yandex\.[a-z.]+|mail\.ru|orange\.fr|wanadoo\.fr|free\.fr|sfr\.fr|neuf\.fr|laposte\.net|bbox\.fr|numericable\.fr|zoho\.com|tutanota\.[a-z.]+|hey\.com|fastmail\.[a-z.]+)$/;
   function parseUnsub(v, fromEmail) {
     const links = [...String(v || '').matchAll(/<([^>]+)>/g)].map(m => m[1].trim());
     const mt = links.find(l => /^mailto:/i.test(l)) || ''; const web = links.map(safeUrl).find(Boolean) || '';
@@ -400,7 +402,9 @@
       if (q >= 0) for (const kv of s.slice(q + 1).split('&')) { const j = kv.indexOf('='); if (j > 0) p[kv.slice(0, j).toLowerCase()] = dec(kv.slice(j + 1)); }
       const strip = x => String(x || '').replace(/[\r\n\u2028\u2029]+/g, ' ').slice(0, 150);
       // Envoi seulement vers le domaine de l'expéditeur, avec un texte fixe : impossible de faire envoyer un mail arbitraire.
-      if (ADDR.test(to) && fromEmail && baseDomain(to) === baseDomain(fromEmail)) mail = { to: to, subject: strip(p.subject).replace(/[^\x20-\x7e]/g, '') || 'unsubscribe', body: 'unsubscribe' };
+      const dom = baseDomain(to); const subj = strip(p.subject);
+      if (ADDR.test(to) && fromEmail && dom === baseDomain(fromEmail) && !CONSUMER.test(dom) && !CONSUMER.test(String(to).split('@').pop().toLowerCase()))
+        mail = { to: to, subject: /^[\w.+=:-]{1,64}$/.test(subj) ? subj : 'unsubscribe', body: 'unsubscribe' };
     }
     return { mail: mail, web: web };
   }
@@ -599,7 +603,7 @@
     const n = list.length, mails = list.reduce((a, s) => a + s.items.length, 0);
     const title = act === 'unsub' ? 'Te désabonner de ' + n + ' expéditeur' + (n > 1 ? 's' : '') + ' ?' : act === 'trash' ? 'Supprimer les pubs de ' + n + ' expéditeur' + (n > 1 ? 's' : '') + ' ?' : 'Te désabonner de ' + n + ' expéditeur' + (n > 1 ? 's' : '') + ' et supprimer leurs pubs ?';
     const dests = act === 'trash' ? [] : list.map(s => parseUnsub(s.unsub, s.email).mail).filter(Boolean).map(m => m.to);
-    const text = (act !== 'trash' ? (dests.length ? 'Un mail « unsubscribe » partira de ton Gmail vers : ' + dests.slice(0, 4).join(', ') + (dests.length > 4 ? ' et ' + (dests.length - 4) + ' autres' : '') + '. ' : 'Aucun mail ne sera envoyé : des liens de désabonnement s’afficheront. ') : '') + (act !== 'unsub' ? 'Environ ' + fmt(mails) + ' pubs sur la période, plus les anciennes, vont à la corbeille (30 jours pour les récupérer). Billets, commandes et factures ne sont jamais touchés.' : '');
+    const text = (act !== 'trash' ? (dests.length ? 'Un mail « unsubscribe » partira de ton Gmail vers : ' + dests.join(', ') + '. ' : 'Aucun mail ne sera envoyé : des liens de désabonnement s’afficheront. ') : '') + (act !== 'unsub' ? 'Environ ' + fmt(mails) + ' pubs sur la période, plus les anciennes, vont à la corbeille (30 jours pour les récupérer). Billets, commandes et factures ne sont jamais touchés.' : '');
     if (!(await confirmSheet(title, text, act === 'unsub' ? 'Me désabonner' : 'Confirmer'))) return;
     if (!ensureTime(act === 'unsub' ? 2 : 8)) return;
     view.busy = true; cl.sel.clear(); let i = 0; let fatal = null;
@@ -635,7 +639,7 @@
       const rows = [];
       for (const s of list) {
         const on = cl.sel.has(s.email); const st = cl.status[s.email] || {}; const open = cl.open.has(s.email);
-        const stat = [st.u, st.d].filter(Boolean).map(x => h('small', { text: (x.kind === 'ok' ? '✓ ' : '') + x.text }, x.kind === 'link' && x.href ? h('a', { href: x.href, onclick: () => setStatus(s.email, 'u', { kind: 'ok', text: 'Lien ouvert : confirme sur la page' }) }, ' Ouvrir ' + new URL(x.href).hostname) : null));
+        const stat = [st.u, st.d].filter(Boolean).map(x => h('small', { text: (x.kind === 'ok' ? '✓ ' : '') + x.text }, x.kind === 'link' && safeUrl(x.href) ? h('a', { href: x.href, onclick: () => setStatus(s.email, 'u', { kind: 'ok', text: 'Lien ouvert : confirme sur la page' }) }, ' Ouvrir le site ' + baseDomain(new URL(safeUrl(x.href)).hostname)) : null));
         rows.push(h('div', { class: 'row mail sel', role: 'group' },
           h('button', { class: 'check' + (on ? ' on' : ''), type: 'button', 'aria-pressed': on ? 'true' : 'false', 'aria-label': 'Sélectionner ' + s.name, disabled: view.busy, onclick: () => { on ? cl.sel.delete(s.email) : cl.sel.add(s.email); render(); } }, on ? icon('check') : null),
           h('span', { class: 'lab' }, h('b', { text: s.name }), h('small', { text: s.email }), stat,
