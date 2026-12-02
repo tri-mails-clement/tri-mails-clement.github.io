@@ -12,7 +12,8 @@ self.addEventListener('push', e => {
   let title = s(d.title, 120).trim(), body = s(d.body, 400);
   if (!title || /^tri( des mails)?$/i.test(title)) { title = body || 'Nouvelle notification'; body = ''; }
   const opts = { body: body, icon: 'icons/icon-192.png', badge: 'icons/icon-192.png', data: {} };
-  const tag = s(d.tag, 64); if (tag) opts.tag = tag;
+  // Pas d'étiquette (tag) : sur iPhone, une notification qui porte le même tag qu'une précédente encore affichée
+  // la remplace sans bannière ni son. Chaque notification arrive donc comme une nouvelle.
   const jobs = [self.registration.showNotification(title, opts)];
   const nav = self.navigator;
   if (Number.isInteger(d.badge) && d.badge >= 0 && d.badge < 1000 && nav && nav.setAppBadge) jobs.push(d.badge ? nav.setAppBadge(d.badge) : nav.clearAppBadge());
